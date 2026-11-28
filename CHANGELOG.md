@@ -7,7 +7,7 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 - **Antigravity `PreToolUse` command-wrapping hook.** On Unix, `npx chisle --only antigravity` now copies the runner/compressor into `.agents/chisle-hooks/` and merges a `PreToolUse` `run_command` hook into `.agents/hooks.json` (preserving sibling hooks on both install and uninstall). Wraps commands when Antigravity CLI `toolPermission` is `always-proceed` (or `CHISLE_COMPRESS_WRAP=1`), skips programs guarded by `permissions.deny`/`permissions.ask` in `~/.gemini/antigravity-cli/settings.json`, and routes compression stats to `~/.gemini/config` via `--state-dir`.
-
+- **Claude Code compresses `PowerShell` tool output.** `PowerShell` is Claude Code's shell tool on Windows. `powershell` was already on the Copilot and Pi allowlists, but it was missing from Claude Code's and from both PostToolUse matchers, so the hook never started for it. It joins `SAFE_TOOLS`, the plugin manifest matcher and the standalone installer's matcher. A test now fails if an allowlisted tool is missing from a matcher.
 ### Fixed
 - **Command filters leave other commands' output alone.** A compound call with a segment they don't recognise that prints (`git status && cat m.py`) is no longer filtered, so that command's blank lines, diff headers and `ok N` lines reach the agent unchanged. `cd`, `export`, plain assignments, `true` and `:` don't count.
 

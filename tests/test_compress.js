@@ -6,7 +6,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const {
-  extractText, rebuildResponse, scrub, compress, transform, limitsFor, toolAllowed, processPayload, THRESHOLDS,
+  extractText, rebuildResponse, scrub, compress, transform, limitsFor, toolAllowed, processPayload, THRESHOLDS, SAFE_TOOLS,
 } = require('../hooks/chisle-compress-output');
 
 const FULL = THRESHOLDS;
@@ -412,4 +412,91 @@ test('the exclusion is case-insensitive and survives an empty override', () => {
   } finally {
     if (saved !== undefined) process.env.CHISLE_COMPRESS_TOOLS = saved;
   }
+});
+
+// ── Claude Code's PowerShell tool ────────────────────────────────────────────
+// On Windows, Claude Code runs shell commands through a tool named `PowerShell`.
+// Captured live from a PostToolUse payload (Claude Code 2.1.329, PowerShell 7.7):
+// tool_response is { stdout, stderr, interrupted, isImage }, lines end in CRLF,
+// and PowerShell's own error records arrive inline in stdout, not in stderr.
+// Past 30,000 chars the harness truncates stdout itself and adds
+// persistedOutputPath / persistedOutputSize.
+
+const psRows = (n) => Array.from({ length: n }, (_, i) => `row ${i + 1} ${'x'.repeat(58)}`).join('\r\n');
+const psResponse = (stdout, extra) => ({ stdout, stderr: '', interrupted: false, isImage: false, ...extra });
+const psPayload = (stdout, extra) => ({
+  tool_name: 'PowerShell',
+  tool_input: { command: "1..300 | ForEach-Object { 'row ' + $_ + ' ' + ('x' * 58) }" },
+  tool_response: psResponse(stdout, extra),
+});
+
+function withEnv(name, value, fn) {
+  const saved = process.env[name];
+  process.env[name] = value;
+  try { return fn(); }
+  finally {
+    if (saved === undefined) delete process.env[name];
+    else process.env[name] = saved;
+  }
+}
+
+test('PowerShell is on the allowlist; Read/Edit/Write stay off it', () => {
+  assert.equal(toolAllowed('PowerShell'), true);
+  assert.ok(SAFE_TOOLS.includes('PowerShell'));
+  withEnv('CHISLE_COMPRESS_TOOLS', 'PowerShell,Read,Edit,Write', () => {
+    assert.equal(toolAllowed('PowerShell'), true);
+    for (const t of ['Read', 'Edit', 'Write']) assert.equal(toolAllowed(t), false, `${t} must stay excluded`);
+  });
+});
+
+test('a big PowerShell result is elided and rebuilt in the tool\'s own shape', () => {
+  withSpillDir(() => {
+    const payload = psPayload(psRows(300));
+    const out = processPayload(payload, 'on');
+    assert.ok(out && out.includes('[chisle: elided 200 lines'), 'PowerShell output was not elided');
+    assert.ok(out.startsWith('row 1 ') && out.includes('row 300 '), 'head or tail missing');
+    assert.ok(!out.includes('row 150 '), 'middle was not elided');
+    // Claude Code checks the replacement against the tool's output schema, so
+    // every field it sent must come back.
+    assert.deepEqual(rebuildResponse(payload.tool_response, out),
+      { stdout: out, stderr: '', interrupted: false, isImage: false });
+  });
+});
+
+test('a rebuilt PowerShell result keeps the persisted-output fields', () => {
+  const res = psResponse('x'.repeat(30000), {
+    persistedOutputPath: 'C:\\Users\\me\\.claude\\projects\\p\\session\\tool-results\\abc123.txt',
+    persistedOutputSize: 71892,
+  });
+  const rebuilt = rebuildResponse(res, 'trimmed');
+  assert.equal(rebuilt.stdout, 'trimmed');
+  assert.equal(rebuilt.persistedOutputPath, res.persistedOutputPath);
+  assert.equal(rebuilt.persistedOutputSize, 71892);
+});
+
+test('PowerShell obeys the mode flag and every switch', () => {
+  withSpillDir(() => {
+    const payload = psPayload(psRows(300));
+    assert.ok(processPayload(payload, 'on'), 'baseline: this payload must compress');
+    assert.equal(processPayload(payload, 'off'), null);
+    assert.equal(processPayload(payload, null), null);
+    withEnv('CHISLE_COMPRESS', '0', () => assert.equal(processPayload(payload, 'on'), null));
+    withEnv('CHISLE_COMPRESS_TOOLS', 'Bash', () => assert.equal(processPayload(payload, 'on'), null));
+    withEnv('CHISLE_COMPRESS_MAX_CHARS', '1000000', () => {
+      const out = processPayload(payload, 'on');
+      assert.ok(out == null || !out.includes('[chisle: elided'), 'elided below the raised threshold');
+    });
+  });
+});
+
+test('the Claude Code hook matcher reaches every allowlisted tool, never Read/Edit/Write', () => {
+  // An allowlisted tool the matcher misses is never compressed: the hook does
+  // not fire for it. That is how PowerShell was covered for Copilot and Pi but
+  // not for Claude Code.
+  const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '.claude-plugin', 'plugin.json'), 'utf8'));
+  const matcher = manifest.hooks.PostToolUse[0].matcher;
+  const reaches = (tool) => new RegExp(`^(?:${matcher})$`).test(tool);
+  for (const tool of SAFE_TOOLS) assert.ok(reaches(tool), `${tool} is allowlisted but the hook never fires for it`);
+  assert.ok(reaches('mcp__server__tool'));
+  for (const tool of ['Read', 'Edit', 'Write', 'NotebookEdit']) assert.ok(!reaches(tool), `${tool} must not reach the compressor`);
 });

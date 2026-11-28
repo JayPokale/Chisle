@@ -206,6 +206,8 @@ Pi: start a session. Footer shows `[CHISLE]`; `/chisle off`, `stop chisle`, or `
 
 Pi's default compression allowlist includes `bash`, `powershell`, `grep`, `find`, `ls`, and MCP tools. Add extension tools explicitly with `CHISLE_COMPRESS_TOOLS`. `read`, `edit`, and `write` are always untouched because exact output may feed later edits.
 
+Claude Code's default compression allowlist is `Bash`, `PowerShell` (its shell tool on Windows), `Agent`, `WebFetch`, `WebSearch`, `Grep`, `Glob`, and MCP tools. `Read`, `Edit`, and `Write` are always untouched, for the same reason.
+
 ## Status badge
 
 Pi's extension configures its footer badge automatically. Claude Code's standalone fallback configures the bundled statusline when no existing statusline is present. Manual Claude setup:
