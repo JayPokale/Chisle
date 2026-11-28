@@ -772,3 +772,26 @@ test('REGRESSION: --update upgrades an installed Claude plugin via plugin update
   fs.rmSync(cfg, { recursive: true, force: true });
   fs.rmSync(binDir, { recursive: true, force: true });
 });
+
+// The standalone wiring carries its own copy of the PostToolUse matcher. It has
+// to stay equal to the plugin manifest's, or a tool is compressed under one
+// install path and silently skipped under the other.
+test('standalone Claude hooks register the same PostToolUse matcher as the plugin manifest', () => {
+  const cfg = fs.mkdtempSync(path.join(os.tmpdir(), 'chisle-cfg-'));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'chisle-home-'));
+  const emptyBin = fs.mkdtempSync(path.join(os.tmpdir(), 'chisle-nopath-'));
+  // Empty PATH: no `claude` CLI, so the installer takes the standalone path.
+  const env = { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: path.join(home, 'xdg'), PATH: emptyBin };
+  try {
+    runCLI(['--only', 'claude', '--config-dir', cfg], { env });
+    const settings = JSON.parse(fs.readFileSync(path.join(cfg, 'settings.json'), 'utf8'));
+    const entry = ((settings.hooks && settings.hooks.PostToolUse) || [])
+      .find(e => e.hooks.some(h => h.command.includes('chisle-compress-output')));
+    assert.ok(entry, 'compressor hook not wired');
+    const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '.claude-plugin', 'plugin.json'), 'utf8'));
+    assert.equal(entry.matcher, manifest.hooks.PostToolUse[0].matcher);
+    assert.match(entry.matcher, /(?:^|\|)PowerShell(?:\||$)/);
+  } finally {
+    for (const d of [cfg, home, emptyBin]) fs.rmSync(d, { recursive: true, force: true });
+  }
+});
