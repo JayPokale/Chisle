@@ -247,6 +247,9 @@ export CHISLE_DEFAULT_MODE=off
 { "defaultMode": "off" }
 ```
 
+On Windows the file is `%APPDATA%\chisle\config.json`. `XDG_CONFIG_HOME`, when set,
+wins on every platform: `$XDG_CONFIG_HOME/chisle/config.json`.
+
 At the end of a first install or update in an interactive terminal, the installer asks
 whether to star the repo and follow @JayPokale on GitHub (`[y]es / [n]o / [L]ater`),
 leading with the tokens Chisle has saved you when its ledger has any. Only a `y` does
