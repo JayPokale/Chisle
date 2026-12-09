@@ -152,6 +152,15 @@ test('git log: several commits cap bodies (never stats), shared author named onc
   assert.match(filterCommand('git log', two), /^a{10} Subject a \(2026-11-17 Ada\)\n  x\nb{10} Subject b \(2026-11-17 Bo\)\n  y$/);
 });
 
+test('git log: several commits keep a last paragraph of trailers past the cap', () => {
+  const body = ['b1', 'b2', 'b3', 'b4', '', 'Fixes: #12', 'BREAKING CHANGE: drops x', 'Refs #9', 'Co-authored-by: Bo <bo@x.dev>'];
+  const text = commit('a', 'Ada', body) + '\n' + commit('b', 'Ada', ['c1', '', 'Not: a trailer', 'plain prose']);
+  assert.equal(filterCommand('git log -2', text), [
+    '(all by Ada)', 'aaaaaaaaaa Subject a (2026-11-17)', '  b1', '  b2', '  b3', '  [+1 lines]',
+    '  Fixes: #12', '  BREAKING CHANGE: drops x', '  Refs #9', '  Co-authored-by: Bo <bo@x.dev>',
+    'bbbbbbbbbb Subject b (2026-11-17)', '  c1', '  Not: a trailer', '  plain prose'].join('\n'));
+});
+
 test('git log -p: several commits keep blank context lines in their hunks', () => {
   // The second hunk line is one space: an empty line of x.js as context.
   const patch = ['diff --git a/x.js b/x.js', 'index 1111111..2222222 100644', '--- a/x.js', '+++ b/x.js',
@@ -341,6 +350,18 @@ test('an unrecognised segment that prints disables filtering for the whole call'
   assert.equal(kindsFor('git status | cat && git log -3'), null);
   assert.equal(kindsFor('npm i | grep WARN && git status'), null);
   assert.deepEqual([...kindsFor('git status | head -5')], ['git-status']);
+});
+
+test('a filter runs only if every printing segment has its kind', () => {
+  // A blank diff context line is one space; shortStatus would drop it.
+  const diff = ['diff --git a/x.js b/x.js', 'index 1111111..2222222 100644', '--- a/x.js', '+++ b/x.js',
+    '@@ -1,3 +1,3 @@', ' a', ' ', '-old', '+new'].join('\n');
+  assert.equal(kindsFor('git status && git diff'), null);
+  assert.equal(filterCommand('git status && git diff', GIT_STATUS + '\n' + diff), null);
+  assert.equal(kindsFor('npm ci && npm test'), null);
+  assert.deepEqual([...kindsFor('cargo build && cargo test')], ['progress']);
+  assert.deepEqual([...kindsFor('git log -3 && git show HEAD')].sort(), ['git-diff', 'git-log']);
+  assert.deepEqual([...kindsFor('git diff && git diff --cached')], ['git-diff']);
 });
 
 test('segments that print nothing keep filtering on', () => {

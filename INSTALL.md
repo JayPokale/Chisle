@@ -280,10 +280,12 @@ also reformat: long `git status` becomes the short `XY path` form, default `git 
 `git show` get one header line per commit, `git diff` headers shrink to a path line,
 `git branch -a` folds remotes onto one line, and `ls -l`, `wc` and `grep -rn` lose
 padding and repeated paths. Failures, errors and summaries are never dropped. With more
-than one commit, `git log` keeps 3 body lines per commit and counts the rest
+than one commit, `git log` keeps 3 body lines per commit and counts the rest, but
+always keeps a last paragraph of trailers (`Fixes: #12`, `Co-authored-by:`)
 (`git show <hash>` has it all; `--stat` file lists are never cut); `ls -l` drops dates unless sorted by
 time (`-t`). A command piped into anything but `head`/`tail` is left alone, so
-`git status | cat` shows raw output; commands already run through `rtk` are skipped.
+`git status | cat` shows raw output; commands already run through `rtk` are skipped. In a
+compound call (`a && b`), a filter runs only if every command that prints is of its kind.
 
 Claude Code passes a failed command's output to `PostToolUseFailure`, which cannot
 rewrite it, so a `PreToolUse` hook (`hooks/chisle-run.js`) runs test, build and install
