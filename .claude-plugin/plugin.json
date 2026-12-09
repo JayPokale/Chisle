@@ -51,7 +51,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "Bash|Agent|WebFetch|WebSearch|Grep|Glob|mcp__.*",
+        "matcher": "Bash|PowerShell|Agent|WebFetch|WebSearch|Grep|Glob|mcp__.*",
         "hooks": [
           {
             "type": "command",

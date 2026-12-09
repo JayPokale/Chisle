@@ -96,11 +96,11 @@ export default function Terminal() {
 
       <Reveal delay={0.15}>
         <p className="mt-4 text-xs text-dim">
-          Deterministic: no LLM calls, no network, no dependencies. Allowlist: Bash, Agent,
-          WebFetch, WebSearch, Grep, Glob, mcp__*. Never Read/Edit/Write. Claude Code sends a
-          failed command to PostToolUseFailure, which no hook can rewrite, so since 3.14 test,
-          build and install commands run through a small wrapper that filters them before they
-          exit (in bypass-permissions mode).
+          Deterministic: no LLM calls, no network, no dependencies. Allowlist: Bash, PowerShell,
+          Agent, WebFetch, WebSearch, Grep, Glob, mcp__*. Never Read/Edit/Write. Claude Code
+          sends a failed command to PostToolUseFailure, which no hook can rewrite, so since 3.14
+          test, build and install commands run through a small wrapper that filters them before
+          they exit (in bypass-permissions mode).
         </p>
       </Reveal>
     </section>

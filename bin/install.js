@@ -364,7 +364,7 @@ function installClaudeHooks(ctx) {
   }
   SETTINGS.addCommandHook(settings, 'PostToolUse',
     { command: `"${node}" "${compress}"`, marker: 'chisle-compress-output', timeout: 10,
-      matcher: 'Bash|Agent|WebFetch|WebSearch|Grep|Glob|mcp__.*', statusMessage: 'Compressing tool output...' });
+      matcher: 'Bash|PowerShell|Agent|WebFetch|WebSearch|Grep|Glob|mcp__.*', statusMessage: 'Compressing tool output...' });
 
   const psHost = IS_WIN && hasCmd('pwsh') ? 'pwsh' : (IS_WIN ? 'powershell' : null);
   const slCmd = IS_WIN

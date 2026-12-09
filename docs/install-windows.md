@@ -39,6 +39,19 @@ On Windows the flag lives at:
 The symlink-safety checks in `chisle-config.js` fall back to a home-directory
 containment check on Windows (where `process.getuid` is unavailable).
 
+## Config file
+
+On Windows `config.json` lives at `%APPDATA%\chisle\config.json`, not
+`~/.config/chisle/`. If `XDG_CONFIG_HOME` is set, it is
+`%XDG_CONFIG_HOME%\chisle\config.json` instead.
+
+## Tool-output compression
+
+Claude Code runs shell commands on Windows through its `PowerShell` tool. That
+tool is on the compression allowlist alongside `Bash`, and the same switches
+apply (`CHISLE_COMPRESS=0`, `CHISLE_COMPRESS_MAX_CHARS`, ...). The `PreToolUse`
+wrapper that filters failed test and build runs is not available on Windows.
+
 ## Troubleshooting
 
 - **Badge not showing** → confirm `chisle-statusline.ps1` runs: `powershell -File hooks\chisle-statusline.ps1`

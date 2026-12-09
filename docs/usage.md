@@ -127,6 +127,7 @@ export CHISLE_DEFAULT_MODE=off
 
 # config file (persists across shells)
 ~/.config/chisle/config.json → { "defaultMode": "off" }
+# Windows: %APPDATA%\chisle\config.json
 ```
 
 Resolution: env var → config file → `on`. Valid: `off`, `on`.
