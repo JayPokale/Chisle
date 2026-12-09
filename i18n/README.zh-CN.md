@@ -13,6 +13,7 @@
   <img src="https://img.shields.io/badge/agents-13-d78a3c?style=flat-square" alt="Works with 13 agents">
   <a href="../LICENSE"><img src="https://img.shields.io/badge/license-MIT-d78a3c?style=flat-square" alt="MIT license"></a>
   <a href="https://github.com/JayPokale"><img src="https://img.shields.io/github/followers/JayPokale?style=flat-square&logo=github&color=d78a3c&label=follow%20%40JayPokale" alt="Follow @JayPokale on GitHub"></a>
+  <a href="https://github.com/sponsors/JayPokale"><img src="https://img.shields.io/badge/Sponsor-EA4AAA?style=flat-square&logo=githubsponsors&logoColor=white" alt="Sponsor on GitHub"></a>
   <a href="https://buymeacoffee.com/jaypokale3b"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-FFDD00?style=flat-square&logo=buymeacoffee&logoColor=black" alt="Buy me a coffee"></a>
 </p>
 
@@ -23,7 +24,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../assets/readme/zh-CN/stats-dark.svg">
-    <img src="../assets/readme/zh-CN/stats-light.svg" width="880" alt="Chisle 对比无规则集的同一模型：计费输出 token 减少 31%，回答缩短 49%，超大工具输出缩小 48%，准确率 156/156，与无规则集相同。">
+    <img src="../assets/readme/zh-CN/stats-light.svg" width="880" alt="Chisle 对比无规则集的同一模型（Sonnet 5.5）：计费输出 token 减少 39%（Opus 5.5 为 49%，Haiku 4.5 为 9%），回答缩短 43%（Opus 5.5 为 50%，Haiku 4.5 为 39%），超大工具输出缩小 48%，准确率 156/156，与无规则集相同。">
   </picture>
 </p>
 
@@ -47,7 +48,7 @@ npx chisle
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../assets/readme/zh-CN/race-dark.svg">
-    <img src="../assets/readme/zh-CN/race-light.svg" width="880" alt="同一个提示词，四种规则集，可见回答 token：Chisle 567，ponytail 740，caveman 1,018，无规则集 1,571。Chisle 比无规则集短 64%。">
+    <img src="../assets/readme/zh-CN/race-light.svg" width="880" alt="同一个提示词，四种规则集，可见回答 token：Chisle 515，ponytail 672，caveman 667，无规则集 1,081。Chisle 比无规则集短 52%。">
   </picture>
 </p>
 
@@ -55,47 +56,56 @@ npx chisle
 <summary><b>查看两个回答</b></summary>
 <br>
 
-提示词：*"Implement an order state machine covering created, paid, shipped, delivered, cancelled and refunded, with the legal transitions enforced and invalid ones rejected."* 以下摘自已提交的原始回答 [`raw-314-sidebyside/large-s2`](../benchmarks/results/raw-314-sidebyside/large-s2/)：
+提示词：*"Implement an order state machine covering created, paid, shipped, delivered, cancelled and refunded, with the legal transitions enforced and invalid ones rejected."* 以下摘自已提交的原始回答 [`raw-314-direct/large-s2`](../benchmarks/results/raw-314-direct/large-s2/)：
 
 <table>
-<tr><th align="left" width="50%">无规则集：126 行，1,571 个回答 token</th><th align="left" width="50%">Chisle：58 行，567 个回答 token</th></tr>
+<tr><th align="left" width="50%">无规则集：132 行，1,307 个回答 token</th><th align="left" width="50%">Chisle：60 行，577 个回答 token</th></tr>
 <tr valign="top"><td>
 
 ```python
+class StateTransition:
+    """Defines valid state transitions"""
+    from_state: OrderState
+    to_states: Set[OrderState]
+
 class OrderStateMachine:
-    VALID_TRANSITIONS: Dict[OrderState, Set[OrderState]] = {
+    # Define all valid transitions
+    TRANSITIONS = {
         OrderState.CREATED: {OrderState.PAID, OrderState.CANCELLED},
         …
     }
-    def can_transition_to(self, next_state: OrderState) -> bool:
-        """Check if transition from current state to next state is valid."""
-    def transition_to(self, next_state: OrderState) -> None:
-        """Transition to the next state. Raises ValueError if transition is invalid."""
-    def get_current_state(self) -> str:
-    def get_valid_next_states(self) -> Set[str]:
+    def __init__(self, order_id: str):
+        …
+        self.state_history = [(OrderState.CREATED, datetime.now())]
+    def can_transition(self, target_state: OrderState) -> bool:
+    def transition(self, target_state: OrderState) -> bool:
+        """
+        Attempt to transition to target_state.
+        Returns True if successful, False if invalid.
+        """
+    def get_valid_transitions(self) -> Set[OrderState]:
 ```
 
-……全部写在一个无法执行的文件写入工具调用里（工具已关闭），外加四个场景的演示、功能列表和状态转换总结。
+……外加一个没有任何地方使用的 `StateTransition` 类、用法示例和测试，以及“Key Design Decisions”“Why these transitions”“Features”三个小节。
 
 </td><td>
 
 ```python
 class OrderStateMachine:
-    VALID_TRANSITIONS = {
+    VALID_TRANSITIONS: Dict[OrderState, Set[OrderState]] = {
         OrderState.CREATED: {OrderState.PAID, OrderState.CANCELLED},
-        OrderState.PAID: {OrderState.SHIPPED, OrderState.CANCELLED, OrderState.REFUNDED},
+        OrderState.PAID: {OrderState.SHIPPED, OrderState.REFUNDED, OrderState.CANCELLED},
         …
     }
-    def transition(self, new_state: OrderState) -> None:
-        """Transition to new_state or raise ValueError if invalid."""
-        if new_state not in self.VALID_TRANSITIONS[self.state]:
+    def transition(self, target: OrderState) -> None:
+        if target not in self.VALID_TRANSITIONS[self.state]:
             raise ValueError(
-                f"Cannot transition from {self.state.value} to {new_state.value}"
+                f"Invalid transition: {self.state.value} → {target.value}"
             )
-        self.state = new_state
+        self.state = target
 ```
 
-然后是一段简短的用法示例和一行状态转换总结。
+然后是一段简短的示例和五行状态转换列表。
 
 </td></tr>
 </table>
@@ -106,17 +116,50 @@ class OrderStateMachine:
 
 <p align="center">
   <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/benchmark-opus.svg">
+    <img src="../assets/benchmark-opus-light.svg" width="860" alt="使用 Opus 5.5 的 Claude Code，一次会话 39 个回答（13 个提示词 × 3 次），计费输出 token 占无规则集同一模型的百分比：caveman 86%，ponytail 58%，Chisle 51%。">
+  </picture>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/benchmark-sonnet.svg">
+    <img src="../assets/benchmark-sonnet-light.svg" width="860" alt="使用 Sonnet 5.5 的 Claude Code，一次会话 39 个回答（13 个提示词 × 3 次），计费输出 token 占无规则集同一模型的百分比：caveman 78%，ponytail 73%，Chisle 61%。">
+  </picture>
+</p>
+
+<p align="center">
+  <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../assets/benchmark.svg">
-    <img src="../assets/benchmark-light.svg" width="860" alt="Claude Code 基准测试，一次运行 26 个回答，计费输出 token 占无规则集同一模型的百分比。caveman 69%，ponytail 80%，Chisle 3.13 70%，Chisle 69%。">
+    <img src="../assets/benchmark-light.svg" width="860" alt="使用 Haiku 4.5 的 Claude Code，相同提示词：caveman 96%，ponytail 115%，Chisle 91%。在 Haiku 上，任何规则集都会增加隐藏思考，几乎抵消回答变短带来的节省。">
   </picture>
 </p>
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../assets/benchmark-terminal.svg">
-    <img src="../assets/benchmark-terminal-light.svg" width="860" alt="37 条 shell 命令中 Claude 读到的终端输出（占原始输出的百分比）：caveman 100%，ponytail 100%（只是规则集，不处理工具输出），RTK 84%，Chisle 28%。">
+    <img src="../assets/benchmark-terminal-light.svg" width="860" alt="37 条 shell 命令中 Claude 读到的终端输出（占原始输出的百分比）：无规则 100%，caveman 100%，ponytail 100%（只是规则集，不处理工具输出），Chisle 28%。">
   </picture>
 </p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/benchmark-cost.svg">
+    <img src="../assets/benchmark-cost-light.svg" width="860" alt="四个带嘈杂命令的真实智能体任务（修复失败的 npm test、在 391 个测试保持通过的前提下加功能、在一个大提交里找 bug、找出让发布版本变红的两个提交）的总成本，占无规则同一智能体的百分比，所有组都不用 RTK，不计各规则集自身已缓存的提示词：caveman 108%，ponytail 103%，Chisle 73%。每次运行都完成了任务。">
+  </picture>
+</p>
+
+<p align="center"><sub><b>一个任务，全都用上</b>（<code>releasered</code>）：测试在 <code>v2.0.0</code> 标签处通过，六个提交之后因两个互不相关的 bug 而失败。智能体要运行 517 个测试（2.7 万字符的日志），阅读该标签以来的历史和 diff，修改两个文件，再反复运行直到全部通过。成本为无规则集的百分比，不计各规则集已缓存的提示词，不用 RTK；每次运行都修好了两个 bug。</sub></p>
+
+<div align="center">
+<table>
+<tr><th></th><th>Haiku 4.5（5 次）</th><th>Sonnet 5.5（3 次）</th><th>Opus 5.5（3 次）</th></tr>
+<tr><td>无规则集</td><td>100%</td><td>100%</td><td>100%</td></tr>
+<tr><td>caveman</td><td>97%</td><td>94%</td><td>97%</td></tr>
+<tr><td>ponytail</td><td>102%</td><td>104%</td><td>102%</td></tr>
+<tr><td><b>Chisle</b></td><td><b>61%</b></td><td><b>88%</b></td><td><b>81%</b></td></tr>
+</table>
+</div>
 
 <p align="center"><sub>所有原始记录都已提交，包括输掉的那些。<a href="../docs/benchmarks.md">方法与数据</a> · <a href="https://jaypokale.me/writing/chisle-benchmarks-it-loses">为什么公开输掉的结果</a></sub></p>
 
@@ -132,7 +175,7 @@ class OrderStateMachine:
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../assets/readme/zh-CN/filters-dark.svg">
-    <img src="../assets/readme/zh-CN/filters-light.svg" width="880" alt="按命令过滤的真实输出，原始字符数 → Claude 读到的：npm test 19,374 → 445（−98%），失败的 npm test 16,107 → 309（−98%），git status 485 → 92（−81%），git log -n 15 6,561 → 3,784（−42%）。37 条命令中，用 Chisle 时 Claude 读原始输出的 28%，用 RTK 时 84%。">
+    <img src="../assets/readme/zh-CN/filters-light.svg" width="880" alt="按命令过滤的真实输出，原始字符数 → Claude 读到的：npm test 19,374 → 445（−98%），失败的 npm test 16,107 → 309（−98%），git status 485 → 92（−81%），git log -n 15 6,561 → 3,784（−42%）。37 条命令中，用 Chisle 时 Claude 读原始输出的 28%，用 caveman 或 ponytail 时 100%。">
   </picture>
 </p>
 
@@ -206,6 +249,8 @@ irm https://raw.githubusercontent.com/JayPokale/Chisle/main/install.ps1 | iex
     </picture>
   </a>
 </p>
+
+<p align="center"><a href="https://github.com/sponsors/JayPokale">💖 在 GitHub 上赞助</a>（按月或一次性）· <a href="https://buymeacoffee.com/jaypokale3b">☕ 请我喝杯咖啡</a></p>
 
 <p align="center"><a href="https://github.com/JayPokale/Chisle/stargazers">⭐ 给仓库点个星</a>：一个 token 都不花。</p>
 

@@ -12,6 +12,7 @@
   <img src="https://img.shields.io/badge/agents-13-d78a3c?style=flat-square" alt="Works with 13 agents">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-d78a3c?style=flat-square" alt="MIT license"></a>
   <a href="https://github.com/JayPokale"><img src="https://img.shields.io/github/followers/JayPokale?style=flat-square&logo=github&color=d78a3c&label=follow%20%40JayPokale" alt="Follow @JayPokale on GitHub"></a>
+  <a href="https://github.com/sponsors/JayPokale"><img src="https://img.shields.io/badge/Sponsor-EA4AAA?style=flat-square&logo=githubsponsors&logoColor=white" alt="Sponsor on GitHub"></a>
   <a href="https://buymeacoffee.com/jaypokale3b"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-FFDD00?style=flat-square&logo=buymeacoffee&logoColor=black" alt="Buy me a coffee"></a>
 </p>
 
@@ -22,7 +23,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/readme/stats-dark.svg">
-    <img src="assets/readme/stats-light.svg" width="880" alt="Chisle versus the same model with no ruleset: 31% fewer billed output tokens, answers 49% shorter, oversized tool output 48% smaller, accuracy 156 of 156, the same as the bare model.">
+    <img src="assets/readme/stats-light.svg" width="880" alt="Chisle versus the same model with no ruleset, on Sonnet 5.5: 39% fewer billed output tokens (Opus 5.5: 49%, Haiku 4.5: 9%), answers 43% shorter (Opus 5.5: 50%, Haiku 4.5: 39%), oversized tool output 48% smaller, accuracy 156 of 156, the same as the bare model.">
   </picture>
 </p>
 
@@ -46,7 +47,7 @@ npx chisle
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/readme/race-dark.svg">
-    <img src="assets/readme/race-light.svg" width="880" alt="Same prompt, four rulesets, visible answer tokens: Chisle 567, ponytail 740, caveman 1,018, no ruleset 1,571. Chisle is 64% shorter than no ruleset.">
+    <img src="assets/readme/race-light.svg" width="880" alt="Same prompt, four rulesets, visible answer tokens, mean of 3 runs: Chisle 515, ponytail 672, caveman 667, no ruleset 1,081. Chisle is 52% shorter than no ruleset.">
   </picture>
 </p>
 
@@ -54,47 +55,56 @@ npx chisle
 <summary><b>See both answers</b></summary>
 <br>
 
-The prompt: *"Implement an order state machine covering created, paid, shipped, delivered, cancelled and refunded, with the legal transitions enforced and invalid ones rejected."* Excerpts from the verbatim committed answers in [`raw-314-sidebyside/large-s2`](benchmarks/results/raw-314-sidebyside/large-s2/):
+The prompt: *"Implement an order state machine covering created, paid, shipped, delivered, cancelled and refunded, with the legal transitions enforced and invalid ones rejected."* Excerpts from the verbatim committed answers in [`raw-314-direct/large-s2`](benchmarks/results/raw-314-direct/large-s2/):
 
 <table>
-<tr><th align="left" width="50%">no ruleset: 126 lines, 1,571 answer tokens</th><th align="left" width="50%">Chisle: 58 lines, 567 answer tokens</th></tr>
+<tr><th align="left" width="50%">no ruleset: 132 lines, 1,307 answer tokens</th><th align="left" width="50%">Chisle: 60 lines, 577 answer tokens</th></tr>
 <tr valign="top"><td>
 
 ```python
+class StateTransition:
+    """Defines valid state transitions"""
+    from_state: OrderState
+    to_states: Set[OrderState]
+
 class OrderStateMachine:
-    VALID_TRANSITIONS: Dict[OrderState, Set[OrderState]] = {
+    # Define all valid transitions
+    TRANSITIONS = {
         OrderState.CREATED: {OrderState.PAID, OrderState.CANCELLED},
         …
     }
-    def can_transition_to(self, next_state: OrderState) -> bool:
-        """Check if transition from current state to next state is valid."""
-    def transition_to(self, next_state: OrderState) -> None:
-        """Transition to the next state. Raises ValueError if transition is invalid."""
-    def get_current_state(self) -> str:
-    def get_valid_next_states(self) -> Set[str]:
+    def __init__(self, order_id: str):
+        …
+        self.state_history = [(OrderState.CREATED, datetime.now())]
+    def can_transition(self, target_state: OrderState) -> bool:
+    def transition(self, target_state: OrderState) -> bool:
+        """
+        Attempt to transition to target_state.
+        Returns True if successful, False if invalid.
+        """
+    def get_valid_transitions(self) -> Set[OrderState]:
 ```
 
-…all inside a file-write tool call it could not make (tools were off), plus a four-scenario demo, a feature list and a recap of the transitions.
+…plus a `StateTransition` class nothing uses, example usage and tests, and "Key Design Decisions", "Why these transitions" and "Features" sections.
 
 </td><td>
 
 ```python
 class OrderStateMachine:
-    VALID_TRANSITIONS = {
+    VALID_TRANSITIONS: Dict[OrderState, Set[OrderState]] = {
         OrderState.CREATED: {OrderState.PAID, OrderState.CANCELLED},
-        OrderState.PAID: {OrderState.SHIPPED, OrderState.CANCELLED, OrderState.REFUNDED},
+        OrderState.PAID: {OrderState.SHIPPED, OrderState.REFUNDED, OrderState.CANCELLED},
         …
     }
-    def transition(self, new_state: OrderState) -> None:
-        """Transition to new_state or raise ValueError if invalid."""
-        if new_state not in self.VALID_TRANSITIONS[self.state]:
+    def transition(self, target: OrderState) -> None:
+        if target not in self.VALID_TRANSITIONS[self.state]:
             raise ValueError(
-                f"Cannot transition from {self.state.value} to {new_state.value}"
+                f"Invalid transition: {self.state.value} → {target.value}"
             )
-        self.state = new_state
+        self.state = target
 ```
 
-Then a short usage block and a one-line recap of the transitions.
+Then a short example and a five-line list of the transitions.
 
 </td></tr>
 </table>
@@ -105,17 +115,50 @@ Then a short usage block and a one-line recap of the transitions.
 
 <p align="center">
   <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/benchmark-opus.svg">
+    <img src="assets/benchmark-opus-light.svg" width="860" alt="Claude Code with Opus 5.5, 39 answers (13 prompts, 3 runs) in one session, billed output tokens as percent of the same model with no ruleset: caveman 86%, ponytail 58%, Chisle 51%.">
+  </picture>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/benchmark-sonnet.svg">
+    <img src="assets/benchmark-sonnet-light.svg" width="860" alt="Claude Code with Sonnet 5.5, 39 answers (13 prompts, 3 runs) in one session, billed output tokens as percent of the same model with no ruleset: caveman 78%, ponytail 73%, Chisle 61%.">
+  </picture>
+</p>
+
+<p align="center">
+  <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/benchmark.svg">
-    <img src="assets/benchmark-light.svg" width="860" alt="Claude Code benchmark, 26 answers in one run, billed output tokens as percent of the same model with no ruleset. caveman 69%, ponytail 80%, Chisle 3.13 70%, Chisle 69%.">
+    <img src="assets/benchmark-light.svg" width="860" alt="Claude Code with Haiku 4.5, the same prompts: caveman 96%, ponytail 115%, Chisle 91%. On Haiku every ruleset adds hidden thinking, which eats most of the shorter answers.">
   </picture>
 </p>
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/benchmark-terminal.svg">
-    <img src="assets/benchmark-terminal-light.svg" width="860" alt="Terminal output Claude reads across 37 shell commands, as percent of the raw output: caveman 100%, ponytail 100% (rulesets only, they never touch tool output), RTK 84%, Chisle 28%.">
+    <img src="assets/benchmark-terminal-light.svg" width="860" alt="Terminal output Claude reads across 37 shell commands, as percent of the raw output: no ruleset 100%, caveman 100%, ponytail 100% (rulesets only, they never touch tool output), Chisle 28%.">
   </picture>
 </p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/benchmark-cost.svg">
+    <img src="assets/benchmark-cost-light.svg" width="860" alt="Total cost of four real agent tasks with noisy commands (fix a failing npm test, add a feature that keeps a 391-test suite green, find a bug in a large commit, find the two commits that turned a release red), as percent of the same agent with no ruleset, no RTK in any arm, each ruleset's own cached prompt not counted: caveman 108%, ponytail 103%, Chisle 73%. Every run fixed its task.">
+  </picture>
+</p>
+
+<p align="center"><sub><b>One task with everything at once</b> (<code>releasered</code>): tests pass at the <code>v2.0.0</code> tag and fail six commits later, from two unrelated bugs. The agent runs a 517-test suite (27k-char log), reads the history and the diff since the tag, fixes two files and reruns until green. Cost as % of no ruleset, cached ruleset prompts not counted, no RTK; every run fixed both bugs.</sub></p>
+
+<div align="center">
+<table>
+<tr><th></th><th>Haiku 4.5 (5 runs)</th><th>Sonnet 5.5 (3 runs)</th><th>Opus 5.5 (3 runs)</th></tr>
+<tr><td>no ruleset</td><td>100%</td><td>100%</td><td>100%</td></tr>
+<tr><td>caveman</td><td>97%</td><td>94%</td><td>97%</td></tr>
+<tr><td>ponytail</td><td>102%</td><td>104%</td><td>102%</td></tr>
+<tr><td><b>Chisle</b></td><td><b>61%</b></td><td><b>88%</b></td><td><b>81%</b></td></tr>
+</table>
+</div>
 
 <p align="center"><sub>Every raw transcript is committed, losses included. <a href="docs/benchmarks.md">Method and data</a> · <a href="https://jaypokale.me/writing/chisle-benchmarks-it-loses">why we publish the losses</a></sub></p>
 
@@ -131,7 +174,7 @@ Then a short usage block and a one-line recap of the transitions.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/readme/filters-dark.svg">
-    <img src="assets/readme/filters-light.svg" width="880" alt="Command-aware filters on real output, raw characters to what Claude reads: npm test 19,374 → 445 (−98%), a failing npm test 16,107 → 309 (−98%), git status 485 → 92 (−81%), git log -n 15 6,561 → 3,784 (−42%). Across 37 commands Claude reads 28% of the raw output with Chisle, 84% with RTK.">
+    <img src="assets/readme/filters-light.svg" width="880" alt="Command-aware filters on real output, raw characters to what Claude reads: npm test 19,374 → 445 (−98%), a failing npm test 16,107 → 309 (−98%), git status 485 → 92 (−81%), git log -n 15 6,561 → 3,784 (−42%). Across 37 commands Claude reads 28% of the raw output with Chisle, 100% with caveman or ponytail.">
   </picture>
 </p>
 
@@ -205,6 +248,8 @@ Per-agent setup, upgrading and config: [docs/usage.md](docs/usage.md).
     </picture>
   </a>
 </p>
+
+<p align="center"><a href="https://github.com/sponsors/JayPokale">💖 Sponsor on GitHub</a> (monthly or one-time) · <a href="https://buymeacoffee.com/jaypokale3b">☕ Buy me a coffee</a></p>
 
 <p align="center"><a href="https://github.com/JayPokale/Chisle/stargazers">⭐ Star the repo</a>: it costs zero tokens. · <a href="https://github.com/JayPokale">Follow @JayPokale</a> for more tools.</p>
 

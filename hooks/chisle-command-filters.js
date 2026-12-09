@@ -98,14 +98,31 @@ function classify(segment) {
   return kinds.size ? { kinds, prog, sub, flags, text: s } : null;
 }
 
+// Segments that print nothing, so they cannot be mangled by a filter.
+const SILENT = /^(?:cd(?:\s|$)|export\s+[A-Za-z_]|(?:true|:)$|(?:[A-Za-z_]\w*=\S*(?:\s+|$))+$)/;
+
+// Command line → segments. A backslash-newline continues the line, so it is
+// not a boundary.
+function segmentsOf(command) {
+  return stripQuotes(command).replace(/\\\r?\n/g, ' ').split(/&&|\|\||;|\n/);
+}
+
+// Kinds to filter for a whole command line, or null. The filters run over the
+// combined output, so a kind applies only if every segment that prints has it:
+// one unrecognised segment (`git status && cat m.py`) means null, and
+// `git status && git diff` gets neither filter (shortStatus would drop the
+// diff's blank context lines).
 function kindsFor(command) {
   if (typeof command !== 'string' || !command.trim()) return null;
-  const kinds = new Set();
-  for (const seg of stripQuotes(command).split(/&&|\|\||;|\n/)) {
-    const c = seg.trim() && classify(seg.trim());
-    if (c) for (const x of c.kinds) kinds.add(x);
+  let kinds = null;
+  for (const seg of segmentsOf(command)) {
+    const s = seg.trim();
+    if (!s || SILENT.test(s)) continue;
+    const c = classify(s);
+    if (!c) return null;
+    kinds = kinds ? new Set([...kinds].filter(k => c.kinds.has(k))) : c.kinds;
   }
-  return kinds.size ? kinds : null;
+  return kinds && kinds.size ? kinds : null;
 }
 
 // Worth running through chisle-run.js: commands that end on their own and fail
@@ -275,14 +292,17 @@ function compactStat(lines) {
 
 const MONTHS = { Jan: '01', Feb: '02', Mar: '03', Apr: '04', May: '05', Jun: '06', Jul: '07', Aug: '08', Sep: '09', Oct: '10', Nov: '11', Dec: '12' };
 const BODY_CAP = 3;
+// `Token: value` / `Token #value` (git trailers, Conventional Commits footers).
+const TRAILER_RE = /^(?:[A-Za-z][\w-]*|BREAKING CHANGE)(?:: | #)\S/;
 
 // Default `git log`/`git show` blocks → `hash subject (date author)`, body
 // indented. Hash shortened to 10 (unambiguous in all but the largest
 // repos; git's default 7 collides there), email dropped,
 // date to the day, an author shared by every commit named once. With more
 // than one commit, bodies past a cap become a count (`git show <hash>` has
-// the rest). --stat file lists are never capped: a hidden file would read
-// as "this commit did not touch it".
+// the rest); a last paragraph of trailers (`Fixes: #12`) is always kept.
+// --stat file lists are never capped: a hidden file would read as "this
+// commit did not touch it".
 function compactGitLog(lines) {
   const commits = lines.filter(l => /^commit [0-9a-f]{40}/.test(l)).length;
   const many = commits > 1;
@@ -306,19 +326,25 @@ function compactGitLog(lines) {
       }
     }
     if (lines[j] === '') j++;
-    // Message: 4-space-indented lines (blank lines inside it dropped).
+    // Message: 4-space-indented lines (blank lines inside it dropped, but the
+    // start of the last paragraph noted, for trailers).
     const body = [];
+    let para = 0;
     for (; j < lines.length && (lines[j].startsWith('    ') || lines[j].trim() === ''); j++) {
       if (lines[j].trim()) body.push(lines[j].slice(4));
       else if (j + 1 < lines.length && !lines[j + 1].startsWith('    ')) { j++; break; }
+      else para = body.length;
     }
+    const trailers = para > 0 && body.slice(para).every(b => TRAILER_RE.test(b)) ? body.splice(para) : [];
     out.push(`${m[1].slice(0, 10)}${m[2]}${merge} ${body.shift() || ''} (${meta.trim()})`);
     const keep = many ? body.slice(0, BODY_CAP) : body;
     for (const b of keep) out.push(`  ${b}`);
     if (keep.length < body.length) out.push(`  [+${body.length - keep.length} lines]`);
+    for (const b of trailers) out.push(`  ${b}`);
     // Stat block or patch (if any) follows.
     for (; j < lines.length && !/^commit [0-9a-f]{40}/.test(lines[j]); j++) {
-      if (many && !lines[j].trim()) continue;
+      // Only truly empty lines: a blank context line in a patch is ' '.
+      if (many && lines[j] === '') continue;
       out.push(lines[j]);
     }
     i = j - 1;
@@ -418,7 +444,7 @@ function filterCommand(command, text) {
   if (typeof text !== 'string' || !text) return null;
   const kinds = kindsFor(command);
   if (!kinds) return null;
-  const segs = stripQuotes(command).split(/&&|\|\||;|\n/).map(s => s.trim() && classify(s.trim())).filter(Boolean);
+  const segs = segmentsOf(command).map(s => s.trim() && classify(s.trim())).filter(Boolean);
   const has = (flag) => segs.some(c => c.flags.has(flag));
 
   // Progress bars redraw with \r; only the last frame was ever visible.

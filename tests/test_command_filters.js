@@ -152,6 +152,25 @@ test('git log: several commits cap bodies (never stats), shared author named onc
   assert.match(filterCommand('git log', two), /^a{10} Subject a \(2026-11-17 Ada\)\n  x\nb{10} Subject b \(2026-11-17 Bo\)\n  y$/);
 });
 
+test('git log: several commits keep a last paragraph of trailers past the cap', () => {
+  const body = ['b1', 'b2', 'b3', 'b4', '', 'Fixes: #12', 'BREAKING CHANGE: drops x', 'Refs #9', 'Co-authored-by: Bo <bo@x.dev>'];
+  const text = commit('a', 'Ada', body) + '\n' + commit('b', 'Ada', ['c1', '', 'Not: a trailer', 'plain prose']);
+  assert.equal(filterCommand('git log -2', text), [
+    '(all by Ada)', 'aaaaaaaaaa Subject a (2026-11-17)', '  b1', '  b2', '  b3', '  [+1 lines]',
+    '  Fixes: #12', '  BREAKING CHANGE: drops x', '  Refs #9', '  Co-authored-by: Bo <bo@x.dev>',
+    'bbbbbbbbbb Subject b (2026-11-17)', '  c1', '  Not: a trailer', '  plain prose'].join('\n'));
+});
+
+test('git log -p: several commits keep blank context lines in their hunks', () => {
+  // The second hunk line is one space: an empty line of x.js as context.
+  const patch = ['diff --git a/x.js b/x.js', 'index 1111111..2222222 100644', '--- a/x.js', '+++ b/x.js',
+    '@@ -1,3 +1,3 @@', ' a', ' ', '-old', '+new', ''].join('\n');
+  const text = commit('a', 'Ada', []) + '\n' + patch + '\n' + commit('b', 'Ada', []) + '\n' + patch;
+  const out = filterCommand('git log -p -2', text);
+  assert.equal(out.split('\n').filter(l => l === ' ').length, 2);
+  assert.match(out, /@@ -1,3 \+1,3 @@\n a\n \n-old\n\+new/);
+});
+
 test('git diff: headers become one path line, hunks untouched', () => {
   const text = `diff --git a/x.js b/x.js
 index 1111111..2222222 100644
@@ -311,6 +330,63 @@ test('no filtering: unknown commands, rtk, and pipes into anything but head/tail
   // Operators inside quotes are not command boundaries.
   assert.equal(kindsFor('echo "a; git status"'), null);
   assert.equal(filterCommand('cat log.txt', GIT_STATUS), null);
+});
+
+test('an unrecognised segment that prints disables filtering for the whole call', () => {
+  // Blank lines in `m.py` must survive: shortStatus would skip them.
+  const file = 'import os\n\n\ndef f():\n    return 1\n';
+  const status = GIT_STATUS + '\n' + file;
+  assert.ok(filterCommand('git status', GIT_STATUS));
+  assert.equal(filterCommand('git status && cat m.py', status), null);
+  assert.equal(filterCommand('cat m.py; git status', file + '\n' + GIT_STATUS), null);
+  assert.equal(kindsFor('git diff; cat fix.patch'), null);
+  assert.equal(kindsFor('npm test; cat old.tap'), null);
+  assert.equal(kindsFor('grep -rn x src; cat errors.log'), null);
+  assert.equal(kindsFor('git log -3; cat notes.md'), null);
+  assert.equal(kindsFor('git status\ncat m.py'), null);
+  // `||` and a segment piped into something else are segments too.
+  assert.equal(kindsFor('npm test || echo FAILED'), null);
+  assert.equal(kindsFor('cat f || true'), null);
+  assert.equal(kindsFor('git status | cat && git log -3'), null);
+  assert.equal(kindsFor('npm i | grep WARN && git status'), null);
+  assert.deepEqual([...kindsFor('git status | head -5')], ['git-status']);
+});
+
+test('a filter runs only if every printing segment has its kind', () => {
+  // A blank diff context line is one space; shortStatus would drop it.
+  const diff = ['diff --git a/x.js b/x.js', 'index 1111111..2222222 100644', '--- a/x.js', '+++ b/x.js',
+    '@@ -1,3 +1,3 @@', ' a', ' ', '-old', '+new'].join('\n');
+  assert.equal(kindsFor('git status && git diff'), null);
+  assert.equal(filterCommand('git status && git diff', GIT_STATUS + '\n' + diff), null);
+  assert.equal(kindsFor('npm ci && npm test'), null);
+  assert.deepEqual([...kindsFor('cargo build && cargo test')], ['progress']);
+  assert.deepEqual([...kindsFor('git log -3 && git show HEAD')].sort(), ['git-diff', 'git-log']);
+  assert.deepEqual([...kindsFor('git diff && git diff --cached')], ['git-diff']);
+});
+
+test('segments that print nothing keep filtering on', () => {
+  assert.deepEqual([...kindsFor('cd app && git status')], ['git-status']);
+  assert.deepEqual([...kindsFor('export CI=1 && npm test')], ['test']);
+  assert.deepEqual([...kindsFor('CI=1; NAME="a b"; npm test')], ['test']);
+  assert.deepEqual([...kindsFor('cd "my app"; git status;')], ['git-status']);
+  assert.deepEqual([...kindsFor('git status && true')], ['git-status']);
+  assert.deepEqual([...kindsFor('git status; :')], ['git-status']);
+  assert.equal(kindsFor('git status && : x'), null);
+  assert.ok(filterCommand('cd app && git status', GIT_STATUS));
+});
+
+test('a backslash-newline continues the command instead of starting a segment', () => {
+  assert.deepEqual([...kindsFor('pytest tests/ \\\n  -k foo -q')], ['test']);
+  assert.deepEqual([...kindsFor('npm test \\\n  --verbose')], ['test']);
+  assert.deepEqual([...kindsFor('git log \\\n  -n 5')].sort(), ['git-diff', 'git-log']);
+  assert.equal(kindsFor('git status \\\n  && cat m.py'), null);
+});
+
+test('SILENT matching is linear on long assignment-like segments', () => {
+  const t0 = Date.now();
+  assert.deepEqual([...kindsFor('git status && ' + 'a='.repeat(5000) + '!')], ['git-status']);
+  assert.equal(kindsFor('git status && ' + 'a='.repeat(5000) + ' x'), null);
+  assert.ok(Date.now() - t0 < 200, `took ${Date.now() - t0} ms`);
 });
 
 test('hook: small Bash output is filtered via tool_input.command', () => {

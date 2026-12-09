@@ -75,7 +75,9 @@ const THRESHOLDS = { maxChars: 8000, headLines: 60, tailLines: 40 };
 
 // Tools whose output is safe to elide. Read/Edit/Write are absent on purpose:
 // their output feeds exact-match edits. mcp__* are read-only info tools.
-const SAFE_TOOLS = ['Bash', 'Agent', 'WebFetch', 'WebSearch', 'Grep', 'Glob'];
+// PowerShell is Claude Code's shell tool on Windows; its result has Bash's
+// shape ({ stdout, stderr, interrupted, ... }).
+const SAFE_TOOLS = ['Bash', 'PowerShell', 'Agent', 'WebFetch', 'WebSearch', 'Grep', 'Glob'];
 
 // The correctness invariant, enforced rather than merely defaulted: these tools'
 // output feeds later exact-match edits, so eliding it makes the model edit text

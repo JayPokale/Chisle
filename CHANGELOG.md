@@ -5,6 +5,18 @@ Format loosely follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Added
+- **Antigravity `PreToolUse` command-wrapping hook.** On Unix, `npx chisle --only antigravity` now copies the runner/compressor into `.agents/chisle-hooks/` and merges a `PreToolUse` `run_command` hook into `.agents/hooks.json` (preserving sibling hooks on both install and uninstall). Wraps commands when Antigravity CLI `toolPermission` is `always-proceed` (or `CHISLE_COMPRESS_WRAP=1`), skips programs guarded by `permissions.deny`/`permissions.ask` in `~/.gemini/antigravity-cli/settings.json`, and routes compression stats to `~/.gemini/config` via `--state-dir`.
+- **Claude Code compresses `PowerShell` tool output.** `PowerShell` is Claude Code's shell tool on Windows. `powershell` was already on the Copilot and Pi allowlists, but it was missing from Claude Code's and from both PostToolUse matchers, so the hook never started for it. It joins `SAFE_TOOLS`, the plugin manifest matcher and the standalone installer's matcher. A test now fails if an allowlisted tool is missing from a matcher.
+### Fixed
+- **`mcp wrap` installs a proxy that starts.** The proxy folder (`<config>/chisle/mcp-proxy/`) was missing `chisle-command-filters.js`, which the compressor requires, so every wrapped stdio server failed with `Cannot find module './chisle-command-filters'` (#64). Wrapped entries now also launch the proxy with the absolute Node path (`process.execPath`) instead of a bare `node`, so hosts started without Node on `PATH` (a version manager loaded only in interactive shells) still launch it. Re-run `npx chisle mcp wrap` to refresh an installed proxy; servers already wrapped keep `node` until `mcp unwrap` + `mcp wrap`. A new test loads the installed proxy from its own folder and checks every relative `require` resolves there.
+- **Command filters leave other commands' output alone.** A compound call with a segment they don't recognise that prints (`git status && cat m.py`) is no longer filtered, so that command's blank lines, diff headers and `ok N` lines reach the agent unchanged. `cd`, `export`, plain assignments, `true` and `:` don't count.
+- **Compound calls of two recognised commands are no longer cross-filtered.** A filter now runs only if every command in the call that prints is of its kind, so `git status && git diff` keeps the diff's blank context lines (`shortStatus` dropped them) (#57). Calls that mix kinds, such as `npm ci && npm test`, are left unfiltered by the PostToolUse hook; the `PreToolUse` wrapper, where active, still filters each wrapped command on its own.
+- **`git log` keeps trailers past the body cap.** With two or more commits, a commit's last paragraph of trailers (`Fixes: #12`, `BREAKING CHANGE:`, `Refs #9`, `Co-authored-by:`) is kept after the `[+N lines]` count instead of being cut with the rest of the body (#58).
+
+### Docs
+- The config file's Windows path, `%APPDATA%\chisle\config.json`, in `INSTALL.md`, `docs/usage.md` and `docs/install-windows.md`.
+
 ## [3.14.2] - 2026-11-19
 
 Patch: the star prompt reports star and follow separately, and the site shows each agent's logo.

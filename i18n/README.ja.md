@@ -13,6 +13,7 @@
   <img src="https://img.shields.io/badge/agents-13-d78a3c?style=flat-square" alt="Works with 13 agents">
   <a href="../LICENSE"><img src="https://img.shields.io/badge/license-MIT-d78a3c?style=flat-square" alt="MIT license"></a>
   <a href="https://github.com/JayPokale"><img src="https://img.shields.io/github/followers/JayPokale?style=flat-square&logo=github&color=d78a3c&label=follow%20%40JayPokale" alt="Follow @JayPokale on GitHub"></a>
+  <a href="https://github.com/sponsors/JayPokale"><img src="https://img.shields.io/badge/Sponsor-EA4AAA?style=flat-square&logo=githubsponsors&logoColor=white" alt="Sponsor on GitHub"></a>
   <a href="https://buymeacoffee.com/jaypokale3b"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-FFDD00?style=flat-square&logo=buymeacoffee&logoColor=black" alt="Buy me a coffee"></a>
 </p>
 
@@ -23,7 +24,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../assets/readme/ja/stats-dark.svg">
-    <img src="../assets/readme/ja/stats-light.svg" width="880" alt="Chisle とルールセットなしの同じモデルの比較：課金される出力トークン 31% 減、回答の長さ 49% 減、巨大なツール出力 48% 減、精度は 156/156 でルールなしと同じ。">
+    <img src="../assets/readme/ja/stats-light.svg" width="880" alt="Chisle とルールセットなしの同じモデルの比較（Sonnet 5.5）：課金される出力トークン 39% 減（Opus 5.5 は 49%、Haiku 4.5 は 9%）、回答の長さ 43% 減（Opus 5.5 は 50%、Haiku 4.5 は 39%）、巨大なツール出力 48% 減、精度は 156/156 でルールなしと同じ。">
   </picture>
 </p>
 
@@ -47,7 +48,7 @@ npx chisle
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../assets/readme/ja/race-dark.svg">
-    <img src="../assets/readme/ja/race-light.svg" width="880" alt="同じプロンプト、4 つのルールセット、表示される回答トークン：Chisle 567、ponytail 740、caveman 1,018、ルールなし 1,571。Chisle はルールなしより 64% 短い。">
+    <img src="../assets/readme/ja/race-light.svg" width="880" alt="同じプロンプト、4 つのルールセット、表示される回答トークン：Chisle 515、ponytail 672、caveman 667、ルールなし 1,081。Chisle はルールなしより 52% 短い。">
   </picture>
 </p>
 
@@ -55,47 +56,56 @@ npx chisle
 <summary><b>両方の回答を見る</b></summary>
 <br>
 
-プロンプト：*"Implement an order state machine covering created, paid, shipped, delivered, cancelled and refunded, with the legal transitions enforced and invalid ones rejected."* コミット済みの回答原文からの抜粋です：[`raw-314-sidebyside/large-s2`](../benchmarks/results/raw-314-sidebyside/large-s2/)
+プロンプト：*"Implement an order state machine covering created, paid, shipped, delivered, cancelled and refunded, with the legal transitions enforced and invalid ones rejected."* コミット済みの回答原文からの抜粋です：[`raw-314-direct/large-s2`](../benchmarks/results/raw-314-direct/large-s2/)
 
 <table>
-<tr><th align="left" width="50%">ルールなし：126 行、回答トークン 1,571</th><th align="left" width="50%">Chisle：58 行、回答トークン 567</th></tr>
+<tr><th align="left" width="50%">ルールなし：132 行、回答トークン 1,307</th><th align="left" width="50%">Chisle：60 行、回答トークン 577</th></tr>
 <tr valign="top"><td>
 
 ```python
+class StateTransition:
+    """Defines valid state transitions"""
+    from_state: OrderState
+    to_states: Set[OrderState]
+
 class OrderStateMachine:
-    VALID_TRANSITIONS: Dict[OrderState, Set[OrderState]] = {
+    # Define all valid transitions
+    TRANSITIONS = {
         OrderState.CREATED: {OrderState.PAID, OrderState.CANCELLED},
         …
     }
-    def can_transition_to(self, next_state: OrderState) -> bool:
-        """Check if transition from current state to next state is valid."""
-    def transition_to(self, next_state: OrderState) -> None:
-        """Transition to the next state. Raises ValueError if transition is invalid."""
-    def get_current_state(self) -> str:
-    def get_valid_next_states(self) -> Set[str]:
+    def __init__(self, order_id: str):
+        …
+        self.state_history = [(OrderState.CREATED, datetime.now())]
+    def can_transition(self, target_state: OrderState) -> bool:
+    def transition(self, target_state: OrderState) -> bool:
+        """
+        Attempt to transition to target_state.
+        Returns True if successful, False if invalid.
+        """
+    def get_valid_transitions(self) -> Set[OrderState]:
 ```
 
-…すべて使えないファイル書き込みツール呼び出しの中（ツールは無効）。さらに 4 つのシナリオのデモ、機能一覧、遷移のまとめ。
+…さらにどこからも使われない `StateTransition` クラス、使用例とテスト、「Key Design Decisions」「Why these transitions」「Features」の各セクション。
 
 </td><td>
 
 ```python
 class OrderStateMachine:
-    VALID_TRANSITIONS = {
+    VALID_TRANSITIONS: Dict[OrderState, Set[OrderState]] = {
         OrderState.CREATED: {OrderState.PAID, OrderState.CANCELLED},
-        OrderState.PAID: {OrderState.SHIPPED, OrderState.CANCELLED, OrderState.REFUNDED},
+        OrderState.PAID: {OrderState.SHIPPED, OrderState.REFUNDED, OrderState.CANCELLED},
         …
     }
-    def transition(self, new_state: OrderState) -> None:
-        """Transition to new_state or raise ValueError if invalid."""
-        if new_state not in self.VALID_TRANSITIONS[self.state]:
+    def transition(self, target: OrderState) -> None:
+        if target not in self.VALID_TRANSITIONS[self.state]:
             raise ValueError(
-                f"Cannot transition from {self.state.value} to {new_state.value}"
+                f"Invalid transition: {self.state.value} → {target.value}"
             )
-        self.state = new_state
+        self.state = target
 ```
 
-そのあとに短い使用例と、遷移の 1 行まとめ。
+そのあと短い使用例と、遷移を 5 行でまとめた一覧。
 
 </td></tr>
 </table>
@@ -106,17 +116,50 @@ class OrderStateMachine:
 
 <p align="center">
   <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/benchmark-opus.svg">
+    <img src="../assets/benchmark-opus-light.svg" width="860" alt="Opus 5.5 の Claude Code、1 セッションで 39 回答（13 プロンプト × 3 回）、ルールセットなしの同じモデルに対する課金出力トークンの割合：caveman 86%、ponytail 58%、Chisle 51%。">
+  </picture>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/benchmark-sonnet.svg">
+    <img src="../assets/benchmark-sonnet-light.svg" width="860" alt="Sonnet 5.5 の Claude Code、1 セッションで 39 回答（13 プロンプト × 3 回）、ルールセットなしの同じモデルに対する課金出力トークンの割合：caveman 78%、ponytail 73%、Chisle 61%。">
+  </picture>
+</p>
+
+<p align="center">
+  <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../assets/benchmark.svg">
-    <img src="../assets/benchmark-light.svg" width="860" alt="Claude Code ベンチマーク、1 回の実行で 26 回答、ルールセットなしの同じモデルに対する課金出力トークンの割合。caveman 69%、ponytail 80%、Chisle 3.13 70%、Chisle 69%。">
+    <img src="../assets/benchmark-light.svg" width="860" alt="Haiku 4.5 の Claude Code、同じプロンプト：caveman 96%、ponytail 115%、Chisle 91%。Haiku ではどのルールセットも隠れた思考を増やし、短くなった回答の分をほとんど打ち消す。">
   </picture>
 </p>
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../assets/benchmark-terminal.svg">
-    <img src="../assets/benchmark-terminal-light.svg" width="860" alt="37 のシェルコマンドで Claude が読むターミナル出力（生の出力に対する割合）：caveman 100%、ponytail 100%（ルールのみでツール出力には触れない）、RTK 84%、Chisle 28%。">
+    <img src="../assets/benchmark-terminal-light.svg" width="860" alt="37 のシェルコマンドで Claude が読むターミナル出力（生の出力に対する割合）：ルールなし 100%、caveman 100%、ponytail 100%（ルールのみでツール出力には触れない）、Chisle 28%。">
   </picture>
 </p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../assets/benchmark-cost.svg">
+    <img src="../assets/benchmark-cost-light.svg" width="860" alt="ノイズの多いコマンドを伴う実際のエージェントタスク 4 つ（失敗する npm test の修正、391 件のテストを緑のまま保つ機能追加、大きなコミットに埋もれたバグの発見、リリースを赤にした 2 つのコミットの特定）の合計コスト、ルールなしの同じエージェントに対する割合、どのアームも RTK なし、各ルールセット自身のプロンプト（キャッシュ済み）は除外：caveman 108%、ponytail 103%、Chisle 73%。全実行でタスクを完了。">
+  </picture>
+</p>
+
+<p align="center"><sub><b>すべてが一度に起きるタスク</b>（<code>releasered</code>）：<code>v2.0.0</code> タグではテストが通り、6 コミット後には無関係な 2 つのバグで失敗します。エージェントは 517 件のテスト（2.7 万文字のログ）を実行し、タグ以降の履歴と diff を読み、2 ファイルを直し、通るまで再実行します。ルールなしに対するコスト、各ルールセットのキャッシュ済みプロンプトは除外、RTK なし。全実行が両方のバグを修正。</sub></p>
+
+<div align="center">
+<table>
+<tr><th></th><th>Haiku 4.5（5 回）</th><th>Sonnet 5.5（3 回）</th><th>Opus 5.5（3 回）</th></tr>
+<tr><td>ルールなし</td><td>100%</td><td>100%</td><td>100%</td></tr>
+<tr><td>caveman</td><td>97%</td><td>94%</td><td>97%</td></tr>
+<tr><td>ponytail</td><td>102%</td><td>104%</td><td>102%</td></tr>
+<tr><td><b>Chisle</b></td><td><b>61%</b></td><td><b>88%</b></td><td><b>81%</b></td></tr>
+</table>
+</div>
 
 <p align="center"><sub>負けた実行も含め、生のログはすべてコミット済みです。<a href="../docs/benchmarks.md">手法とデータ</a> · <a href="https://jaypokale.me/writing/chisle-benchmarks-it-loses">負けた結果も公開する理由</a></sub></p>
 
@@ -132,7 +175,7 @@ class OrderStateMachine:
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../assets/readme/ja/filters-dark.svg">
-    <img src="../assets/readme/ja/filters-light.svg" width="880" alt="実際の出力に対するコマンド別フィルター、生の文字数 → Claude が読む量：npm test 19,374 → 445（−98%）、失敗する npm test 16,107 → 309（−98%）、git status 485 → 92（−81%）、git log -n 15 6,561 → 3,784（−42%）。37 コマンドで Claude が読む生の出力は Chisle で 28%、RTK で 84%。">
+    <img src="../assets/readme/ja/filters-light.svg" width="880" alt="実際の出力に対するコマンド別フィルター、生の文字数 → Claude が読む量：npm test 19,374 → 445（−98%）、失敗する npm test 16,107 → 309（−98%）、git status 485 → 92（−81%）、git log -n 15 6,561 → 3,784（−42%）。37 コマンドで Claude が読む生の出力は Chisle で 28%、caveman・ponytail で 100%。">
   </picture>
 </p>
 
@@ -206,6 +249,8 @@ irm https://raw.githubusercontent.com/JayPokale/Chisle/main/install.ps1 | iex
     </picture>
   </a>
 </p>
+
+<p align="center"><a href="https://github.com/sponsors/JayPokale">💖 GitHub でスポンサーになる</a>（月額または 1 回）· <a href="https://buymeacoffee.com/jaypokale3b">☕ コーヒーをおごる</a></p>
 
 <p align="center"><a href="https://github.com/JayPokale/Chisle/stargazers">⭐ リポジトリにスターを</a>：トークンは 1 つもかかりません。</p>
 

@@ -7,12 +7,12 @@
 // sees the test: test.js is copied in AFTER the run and decides pass/fail.
 //
 // Usage: node benchmarks/agentic/run.js [model] [seeds] [parallel]
-//   ARMS=vanilla,chisle,chisle-hook,chisle-trim,ponytail,rtk,rtk-chisle-hook  arms to run (default: vanilla,chisle)
+//   ARMS=vanilla,chisle,chisle-hook,chisle-trim,ponytail,caveman,rtk,rtk-chisle-hook  arms to run (default: vanilla,chisle)
 //   rtk = bare agent plus RTK's PreToolUse rewrite hook (`rtk hook claude`);
 //   rtk-chisle-hook = chisle-hook plus that same rtk hook
 //   chisle-trim = chisle plus the deny list `npx chisle tools trim` writes for
 //   tools a coding loop never calls (TRIM_TOOLS overrides the list)
-//   PONYTAIL_SKILL=path              ponytail SKILL.md (default: installed plugin cache)
+//   PONYTAIL_SKILL, CAVEMAN_SKILL=path  rival SKILL.md (default: installed plugin cache)
 //   CHISLE_SKILL=path                candidate ruleset for the chisle arms (default: skills/chisle/SKILL.md)
 //   FIXTURES=noisylog,reuse          run only these fixtures (default: all)
 //   RAW_DIR=path                     where cells go (default: ./raw); use a fresh
@@ -30,7 +30,7 @@ const MODEL = process.argv[2] || 'claude-haiku-4-5-20251001';
 const SEEDS = Number(process.argv[3] || 3);
 const PAR = Number(process.argv[4] || 5);
 
-const KNOWN_ARMS = ['vanilla', 'chisle', 'chisle-hook', 'chisle-trim', 'ponytail', 'rtk', 'rtk-chisle-hook'];
+const KNOWN_ARMS = ['vanilla', 'chisle', 'chisle-hook', 'chisle-trim', 'ponytail', 'caveman', 'rtk', 'rtk-chisle-hook'];
 const ARMS = (process.env.ARMS || 'vanilla,chisle').split(',').map((a) => a.trim()).filter(Boolean);
 const unknown = ARMS.filter((a) => !KNOWN_ARMS.includes(a));
 if (unknown.length) { console.error(`unknown arm(s): ${unknown.join(', ')}; known: ${KNOWN_ARMS.join(', ')}`); process.exit(1); }
@@ -47,18 +47,20 @@ const skill = fs.readFileSync(process.env.CHISLE_SKILL || path.join(HERE, '..', 
 const body = skill.split(/^---\s*$/m).slice(2).join('---').trim();
 if (!body) { console.error('empty chisle system prompt'); process.exit(1); }
 fs.writeFileSync(path.join(ISO, 'chisle.txt'), body + '\n');
-// ponytail arm (#37): the rival's skill body, appended the same way.
-if (ARMS.includes('ponytail')) {
-  const cache = path.join(os.homedir(), '.claude', 'plugins', 'cache', 'ponytail', 'ponytail');
-  let src = process.env.PONYTAIL_SKILL;
+// Rival arms (ponytail #37, caveman): the rival's skill body, appended the same way.
+const RIVALS = ['ponytail', 'caveman'];
+for (const rival of RIVALS.filter((r) => ARMS.includes(r))) {
+  const cache = path.join(os.homedir(), '.claude', 'plugins', 'cache', rival, rival);
+  const env = rival.toUpperCase() + '_SKILL';
+  let src = process.env[env];
   if (!src) {
-    try { src = fs.readdirSync(cache).map((v) => path.join(cache, v, 'skills', 'ponytail', 'SKILL.md')).find((f) => fs.existsSync(f)); } catch (_) {}
+    try { src = fs.readdirSync(cache).map((v) => path.join(cache, v, 'skills', rival, 'SKILL.md')).find((f) => fs.existsSync(f)); } catch (_) {}
   }
-  if (!src) { console.error('ponytail SKILL.md not found; set PONYTAIL_SKILL'); process.exit(1); }
+  if (!src) { console.error(`${rival} SKILL.md not found; set ${env}`); process.exit(1); }
   const pt = fs.readFileSync(src, 'utf8').split(/^---\s*$/m).slice(2).join('---').trim();
-  if (!pt) { console.error('empty ponytail system prompt'); process.exit(1); }
-  fs.writeFileSync(path.join(ISO, 'ponytail.txt'), pt + '\n');
-  console.log('ponytail skill: ' + src);
+  if (!pt) { console.error(`empty ${rival} system prompt`); process.exit(1); }
+  fs.writeFileSync(path.join(ISO, rival + '.txt'), pt + '\n');
+  console.log(`${rival} skill: ${src}`);
 }
 process.on('exit', () => fs.rmSync(ISO, { recursive: true, force: true }));
 
@@ -104,8 +106,11 @@ for (const arm of ARMS) {
   }
 }
 // One short line per tool call: enough to see the pattern, small enough to commit.
-const summarize = (i) => String(i.command || i.pattern || (i.file_path ? path.basename(i.file_path)
-  + (i.offset || i.limit ? ` [${i.offset || 1}+${i.limit || ''}]` : '') : '') || i.path || '').slice(0, 100);
+// Claude Code tells the agent the account's email; a bare agent may commit with it.
+// Raw cells get committed, so any email address in a call or answer is redacted.
+const redact = (s) => s.replace(/[\w.%+-]+@[\w-]+(?:\.[\w-]+)+/g, '<email>');
+const summarize = (i) => redact(String(i.command || i.pattern || (i.file_path ? path.basename(i.file_path)
+  + (i.offset || i.limit ? ` [${i.offset || 1}+${i.limit || ''}]` : '') : '') || i.path || '').slice(0, 100));
 const outPath = (c) => path.join(RAW, `${c.fx}__${c.arm}__${c.seed}.json`);
 const todo = cells.filter((c) => !fs.existsSync(outPath(c)));
 let limited = false;
@@ -116,13 +121,16 @@ function runCell(c) {
     const work = fs.mkdtempSync(path.join(os.tmpdir(), `wk-${c.fx}-`));
     const repo = path.join(work, 'repo');
     fs.cpSync(path.join(FIX, c.fx, 'repo'), repo, { recursive: true });
+    // Optional per-fixture setup (e.g. git history, which can't be committed as a nested .git).
+    const setup = path.join(FIX, c.fx, 'setup.js');
+    if (fs.existsSync(setup)) execFileSync('node', [setup], { cwd: repo, stdio: 'pipe' });
     const before = snapshot(repo);
     const task = fs.readFileSync(path.join(FIX, c.fx, 'task.txt'), 'utf8').trim();
 
     // stream-json, so each cell also records the tool calls it made, not only totals.
     const args = ['-p', task, '--model', MODEL, '--output-format', 'stream-json', '--verbose', '--dangerously-skip-permissions'];
     const hooked = c.arm === 'chisle-hook' || c.arm === 'rtk-chisle-hook';
-    if (c.arm !== 'vanilla' && c.arm !== 'rtk') args.push('--append-system-prompt-file', path.join(ISO, c.arm === 'ponytail' ? 'ponytail.txt' : 'chisle.txt'));
+    if (c.arm !== 'vanilla' && c.arm !== 'rtk') args.push('--append-system-prompt-file', path.join(ISO, RIVALS.includes(c.arm) ? c.arm + '.txt' : 'chisle.txt'));
     if (c.arm === 'chisle-trim') args.push('--settings', TRIM_SETTINGS);
     let cfg = ISO;
     if (c.arm === 'rtk') args.push('--settings', RTK_SETTINGS);
@@ -168,7 +176,7 @@ function runCell(c) {
         rec.input_tokens = d.usage ? (d.usage.input_tokens || 0) + (d.usage.cache_creation_input_tokens || 0) + (d.usage.cache_read_input_tokens || 0) : 0;
         rec.cost_usd = d.total_cost_usd || 0;
         rec.turns = d.num_turns || 0;
-        rec.answer = (d.result || '').trim();
+        rec.answer = redact((d.result || '').trim());
         rec.tool_calls = calls;
         rec.request_prompts = [...prompts.values()];
         if (hooked) {

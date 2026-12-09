@@ -8,7 +8,7 @@
 //   - first write of each file keeps a `<file>.chisle-bak` copy
 //   - only stdio entries (`command`) are wrapped; url/http servers untouched
 //   - wrapped form is reversible from the args alone, no extra keys a host
-//     schema might reject: { command: "node", args: [proxy, "--", cmd, ...args] }
+//     schema might reject: { command: <node path>, args: [proxy, "--", cmd, ...args] }
 //
 // Claude Code is never a target: its PostToolUse hook already compresses
 // mcp__* output, and wrapping would only add a process per server.
@@ -23,7 +23,7 @@ const { getConfigDir } = require('../../hooks/chisle-config');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const PROXY_FILE = 'chisle-mcp-proxy.js';
-const PROXY_SOURCES = ['chisle-mcp-proxy.js', 'chisle-compress-output.js', 'chisle-config.js'];
+const PROXY_SOURCES = ['chisle-mcp-proxy.js', 'chisle-compress-output.js', 'chisle-command-filters.js', 'chisle-config.js'];
 
 function home() { return process.env.CHISLE_HOME || os.homedir(); }
 function proxyDir() { return path.join(getConfigDir(), 'mcp-proxy'); }
@@ -75,7 +75,7 @@ function isStdio(entry) {
 function wrapEntry(entry, proxy) {
   const args = Array.isArray(entry.args) ? entry.args : [];
   entry.args = [proxy, '--', entry.command, ...args];
-  entry.command = 'node';
+  entry.command = process.execPath; // absolute: GUI hosts often lack node on PATH (#64); older 'node' wraps still unwrap
 }
 
 function unwrapEntry(entry) {

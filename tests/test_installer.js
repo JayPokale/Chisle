@@ -73,10 +73,79 @@ test('Antigravity rule lands in .agents/rules as an always-on workspace rule', (
   const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'chisle-proj-'));
   const r = runCLI(['--only', 'antigravity'], { cwd: proj });
   const ruleFile = path.join(proj, '.agents', 'rules', 'chisle.md');
+  const hooksFile = path.join(proj, '.agents', 'hooks.json');
   assert.match(r.out, /installed:/);
   // Antigravity ignores a workspace rule without a `trigger` in its frontmatter.
   assert.match(fs.readFileSync(ruleFile, 'utf8'), /^---\ntrigger: always_on\n/);
+  const hooks = JSON.parse(fs.readFileSync(hooksFile, 'utf8'));
+  assert.equal(hooks.chisle.PreToolUse[0].matcher, 'run_command');
+  assert.equal(hooks.chisle.PreToolUse[0].hooks[0].command, 'node ./chisle-hooks/chisle-run.js');
+  const installedRunner = path.join(proj, '.agents', 'chisle-hooks', 'chisle-run.js');
+  assert.ok(fs.existsSync(installedRunner));
+  if (process.platform !== 'win32') {
+    const hookRes = execFileSync(process.execPath, [installedRunner], {
+      input: JSON.stringify({ hookEventName: 'PreToolUse', toolCall: { id: 't1', name: 'run_command', args: { CommandLine: 'npm test' } } }),
+      encoding: 'utf8',
+      env: { ...process.env, CHISLE_DEFAULT_MODE: 'on', CHISLE_COMPRESS_WRAP: '1' },
+    });
+    const parsed = JSON.parse(hookRes);
+    assert.equal(parsed.decision, 'ask');
+    assert.ok(parsed.overwrite.CommandLine.endsWith(' -- npm test'));
+  }
+  const u = runCLI(['--uninstall', '--only', 'antigravity'], { cwd: proj });
+  assert.equal(u.status, 0);
+  assert.equal(fs.existsSync(hooksFile), false);
+  assert.equal(fs.existsSync(path.join(proj, '.agents', 'chisle-hooks')), false);
   fs.rmSync(proj, { recursive: true, force: true });
+});
+
+test('Antigravity installer merges existing hooks.json and hooks.chisle, self-heals stale commands, and rejects invalid or non-object hooks.json without partial writes', () => {
+  const proj1 = fs.mkdtempSync(path.join(os.tmpdir(), 'chisle-agy-merge-'));
+  fs.mkdirSync(path.join(proj1, '.agents'), { recursive: true });
+  const hooksFile1 = path.join(proj1, '.agents', 'hooks.json');
+  fs.writeFileSync(hooksFile1, JSON.stringify({
+    custom: { PostToolUse: [] },
+    chisle: {
+      PostToolUse: [{ matcher: 'view_file', hooks: [] }],
+      PreToolUse: [
+        { matcher: 'other', hooks: [] },
+        { matcher: 'run_command', hooks: [{ type: 'command', command: 'echo sibling' }, { type: 'command', command: 'node /stale/chisle-hooks/chisle-run.js' }] },
+      ],
+    },
+  }));
+  const r1 = runCLI(['--only', 'antigravity'], { cwd: proj1 });
+  assert.equal(r1.status, 0);
+  const merged = JSON.parse(fs.readFileSync(hooksFile1, 'utf8'));
+  assert.deepEqual(merged.custom, { PostToolUse: [] });
+  assert.deepEqual(merged.chisle.PostToolUse, [{ matcher: 'view_file', hooks: [] }]);
+  assert.equal(merged.chisle.PreToolUse.length, 2);
+  assert.equal(merged.chisle.PreToolUse[0].matcher, 'other');
+  assert.equal(merged.chisle.PreToolUse[1].hooks[0].command, 'echo sibling');
+  assert.equal(merged.chisle.PreToolUse[1].hooks[1].command, 'node ./chisle-hooks/chisle-run.js');
+
+  const u1 = runCLI(['--uninstall', '--only', 'antigravity'], { cwd: proj1 });
+  assert.equal(u1.status, 0);
+  assert.equal(fs.existsSync(path.join(proj1, '.agents', 'chisle-hooks')), false);
+  const afterUninstall = JSON.parse(fs.readFileSync(hooksFile1, 'utf8'));
+  assert.deepEqual(afterUninstall.custom, { PostToolUse: [] });
+  assert.deepEqual(afterUninstall.chisle.PostToolUse, [{ matcher: 'view_file', hooks: [] }]);
+  assert.equal(afterUninstall.chisle.PreToolUse.length, 2);
+  assert.equal(afterUninstall.chisle.PreToolUse[0].matcher, 'other');
+  assert.deepEqual(afterUninstall.chisle.PreToolUse[1].hooks, [{ type: 'command', command: 'echo sibling' }]);
+  fs.rmSync(proj1, { recursive: true, force: true });
+
+  for (const bad of ['{bad json', '[]']) {
+    const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'chisle-agy-bad-'));
+    fs.mkdirSync(path.join(proj, '.agents'), { recursive: true });
+    const hooksFile = path.join(proj, '.agents', 'hooks.json');
+    fs.writeFileSync(hooksFile, bad);
+    const r = runCLI(['--only', 'antigravity'], { cwd: proj });
+    assert.equal(r.status, 1);
+    assert.equal(fs.readFileSync(hooksFile, 'utf8'), bad);
+    assert.equal(fs.existsSync(path.join(proj, '.agents', 'rules', 'chisle.md')), false);
+    assert.equal(fs.existsSync(path.join(proj, '.agents', 'chisle-hooks')), false);
+    fs.rmSync(proj, { recursive: true, force: true });
+  }
 });
 
 test('Pi package manifest ships extension and skill', () => {
@@ -378,8 +447,10 @@ test('--help advertises --update', () => {
 
 function mkHome() { return fs.mkdtempSync(path.join(os.tmpdir(), 'chisle-home-')); }
 
+// Empty PATH: no opencode found means the v1 layout, even when the developer
+// has OpenCode v2 installed. Tests that need a version pass fakeOpencode().
 function isolatedOpencodeEnv(home, extra) {
-  return { CHISLE_HOME: home, XDG_CONFIG_HOME: '', OPENCODE_CONFIG_DIR: '', ...extra };
+  return { CHISLE_HOME: home, XDG_CONFIG_HOME: '', OPENCODE_CONFIG_DIR: '', PATH: '', ...extra };
 }
 
 function repoSkill(rel) { return fs.readFileSync(path.join(__dirname, '..', 'skills', rel), 'utf8'); }
@@ -754,4 +825,27 @@ test('REGRESSION: --update upgrades an installed Claude plugin via plugin update
   assert.doesNotMatch(calls, /^plugin install /m);
   fs.rmSync(cfg, { recursive: true, force: true });
   fs.rmSync(binDir, { recursive: true, force: true });
+});
+
+// The standalone wiring carries its own copy of the PostToolUse matcher. It has
+// to stay equal to the plugin manifest's, or a tool is compressed under one
+// install path and silently skipped under the other.
+test('standalone Claude hooks register the same PostToolUse matcher as the plugin manifest', () => {
+  const cfg = fs.mkdtempSync(path.join(os.tmpdir(), 'chisle-cfg-'));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'chisle-home-'));
+  const emptyBin = fs.mkdtempSync(path.join(os.tmpdir(), 'chisle-nopath-'));
+  // Empty PATH: no `claude` CLI, so the installer takes the standalone path.
+  const env = { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: path.join(home, 'xdg'), PATH: emptyBin };
+  try {
+    runCLI(['--only', 'claude', '--config-dir', cfg], { env });
+    const settings = JSON.parse(fs.readFileSync(path.join(cfg, 'settings.json'), 'utf8'));
+    const entry = ((settings.hooks && settings.hooks.PostToolUse) || [])
+      .find(e => e.hooks.some(h => h.command.includes('chisle-compress-output')));
+    assert.ok(entry, 'compressor hook not wired');
+    const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', '.claude-plugin', 'plugin.json'), 'utf8'));
+    assert.equal(entry.matcher, manifest.hooks.PostToolUse[0].matcher);
+    assert.match(entry.matcher, /(?:^|\|)PowerShell(?:\||$)/);
+  } finally {
+    for (const d of [cfg, home, emptyBin]) fs.rmSync(d, { recursive: true, force: true });
+  }
 });

@@ -17,7 +17,8 @@ Detects supported agents and installs Chisle for each:
 | Copilot CLI | fenced ruleset in `~/.copilot/copilot-instructions.md` + `postToolUse` compression hook | global |
 | OpenCode | fenced ruleset + skills + compression plugin under the configured OpenCode root | global |
 | Hermes Agent | skills in `~/.hermes/skills` (Agent Skills standard, `/chisle` commands) | global |
-| Cursor / Windsurf / Cline / Kiro / Copilot / Antigravity | rule file in current project | project |
+| Antigravity | `.agents/rules/chisle.md` + Unix `PreToolUse` hook (`.agents/hooks.json`, `.agents/chisle-hooks/`) | project |
+| Cursor / Windsurf / Cline / Kiro / Copilot | rule file in current project | project |
 
 ```bash
 npx chisle --list          # detect only
@@ -195,7 +196,7 @@ Add `--only <id>` to update one agent. The native command is listed where the ag
 | Cline | `npx chisle@latest --update --only cline` | **Run inside the project.** |
 | Kiro | `npx chisle@latest --update --only kiro` | **Run inside the project.** |
 | GitHub Copilot | `npx chisle@latest --update --only copilot` | **Run inside the project.** |
-| Antigravity | `npx chisle@latest --update --only antigravity` | **Run inside the project.** Writes `.agents/rules/chisle.md`. |
+| Antigravity | `npx chisle@latest --update --only antigravity` | **Run inside the project.** Refreshes `.agents/rules/chisle.md`, `.agents/chisle-hooks/`, and `.agents/hooks.json` (on Unix). |
 
 The last six keep their rule file inside the repo, because that is how those agents load rules. `--update` looks for that file in the current directory, so running it from `~` reports *"Nothing to update"* even when the project is set up correctly. Run it once per repo that has one.
 
@@ -216,6 +217,8 @@ Hermes: `~/.hermes/skills/chisle/SKILL.md` exists and `/chisle` loads the skill.
 Pi: start a session. Footer shows `[CHISLE]`; `/chisle off`, `stop chisle`, or `normal mode` clears it and disables both rules and tool-output compression. `/chisle` re-enables it. Default mode `off` only changes session startup behavior.
 
 Pi's default compression allowlist includes `bash`, `powershell`, `grep`, `find`, `ls`, and MCP tools. Add extension tools explicitly with `CHISLE_COMPRESS_TOOLS`. `read`, `edit`, and `write` are always untouched because exact output may feed later edits.
+
+Claude Code's default compression allowlist is `Bash`, `PowerShell` (its shell tool on Windows), `Agent`, `WebFetch`, `WebSearch`, `Grep`, `Glob`, and MCP tools. `Read`, `Edit`, and `Write` are always untouched, for the same reason.
 
 ## Status badge
 
@@ -256,6 +259,9 @@ export CHISLE_DEFAULT_MODE=off
 { "defaultMode": "off" }
 ```
 
+On Windows the file is `%APPDATA%\chisle\config.json`. `XDG_CONFIG_HOME`, when set,
+wins on every platform: `$XDG_CONFIG_HOME/chisle/config.json`.
+
 At the end of a first install or update in an interactive terminal, the installer asks
 whether to star the repo and follow @JayPokale on GitHub (`[y]es / [n]o / [L]ater`),
 leading with the tokens Chisle has saved you when its ledger has any. Only a `y` does
@@ -286,10 +292,12 @@ also reformat: long `git status` becomes the short `XY path` form, default `git 
 `git show` get one header line per commit, `git diff` headers shrink to a path line,
 `git branch -a` folds remotes onto one line, and `ls -l`, `wc` and `grep -rn` lose
 padding and repeated paths. Failures, errors and summaries are never dropped. With more
-than one commit, `git log` keeps 3 body lines per commit and counts the rest
+than one commit, `git log` keeps 3 body lines per commit and counts the rest, but
+always keeps a last paragraph of trailers (`Fixes: #12`, `Co-authored-by:`)
 (`git show <hash>` has it all; `--stat` file lists are never cut); `ls -l` drops dates unless sorted by
 time (`-t`). A command piped into anything but `head`/`tail` is left alone, so
-`git status | cat` shows raw output; commands already run through `rtk` are skipped.
+`git status | cat` shows raw output; commands already run through `rtk` are skipped. In a
+compound call (`a && b`), a filter runs only if every command that prints is of its kind.
 
 Claude Code passes a failed command's output to `PostToolUseFailure`, which cannot
 rewrite it, so a `PreToolUse` hook (`hooks/chisle-run.js`) runs test, build and install
