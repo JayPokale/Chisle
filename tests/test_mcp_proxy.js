@@ -141,7 +141,7 @@ test('mcp wrap routes stdio servers through the proxy; unwrap restores them exac
   cli(['mcp', 'wrap'], env);
   const wrapped = JSON.parse(fs.readFileSync(file, 'utf8')).mcpServers;
   const proxyPath = path.join(xdg, 'chisle', 'mcp-proxy', 'chisle-mcp-proxy.js');
-  assert.deepEqual(wrapped.gh, { command: 'node', args: [proxyPath, '--', 'npx', '-y', '@modelcontextprotocol/server-github'], env: { TOKEN: 'x' } });
+  assert.deepEqual(wrapped.gh, { command: process.execPath, args: [proxyPath, '--', 'npx', '-y', '@modelcontextprotocol/server-github'], env: { TOKEN: 'x' } });
   assert.deepEqual(wrapped.bare.args, [proxyPath, '--', 'my-server']);
   assert.deepEqual(wrapped.remote, original.mcpServers.remote, 'url server untouched');
   assert.ok(fs.existsSync(proxyPath) && fs.existsSync(path.join(path.dirname(proxyPath), 'chisle-compress-output.js')));
@@ -266,7 +266,7 @@ test('mcp wrap covers Codex TOML: only command/args lines change, unwrap restore
   cli(['mcp', 'wrap', '--only', 'codex'], env);
   const proxyPath = path.join(xdg, 'chisle', 'mcp-proxy', 'chisle-mcp-proxy.js');
   const wrapped = fs.readFileSync(file, 'utf8');
-  assert.ok(wrapped.includes(`command = "node"\nargs = [${JSON.stringify(proxyPath)}, "--", "npx", "-y", "@upstash/context7-mcp"]\nenv = { KEY = "x" }`));
+  assert.ok(wrapped.includes(`command = ${JSON.stringify(process.execPath)}\nargs = [${JSON.stringify(proxyPath)}, "--", "npx", "-y", "@upstash/context7-mcp"]\nenv = { KEY = "x" }`));
   assert.ok(wrapped.includes(`args = [${JSON.stringify(proxyPath)}, "--", "my-server"]`));
   assert.ok(wrapped.includes('url = "https://example.com/mcp"') && wrapped.includes('model = "gpt-5"  # keep me') && wrapped.includes('[profiles.fast]'));
   assert.match(cli(['mcp', 'status', '--only', 'codex'], env).out, /Codex: 2\/2 stdio server\(s\) wrapped/);
@@ -299,6 +299,40 @@ test('mcp wrap covers Antigravity mcp_config.json and VS Code Copilot mcp.json (
   cli(['mcp', 'unwrap'], env);
   assert.deepEqual(JSON.parse(fs.readFileSync(ag, 'utf8')), agOrig);
   assert.deepEqual(JSON.parse(fs.readFileSync(vs, 'utf8')), vsOrig);
+  fs.rmSync(home, { recursive: true, force: true });
+  fs.rmSync(xdg, { recursive: true, force: true });
+});
+
+test('installed proxy is self-contained: every relative require resolves in the install dir (#64)', () => {
+  const { home, xdg, env } = isolated();
+  const file = path.join(home, '.cursor', 'mcp.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ mcpServers: { a: { command: 'x' } } }));
+  cli(['mcp', 'wrap'], env);
+  const dir = path.join(xdg, 'chisle', 'mcp-proxy');
+  for (const f of fs.readdirSync(dir).filter(n => n.endsWith('.js'))) {
+    const src = fs.readFileSync(path.join(dir, f), 'utf8');
+    for (const m of src.matchAll(/require\(\s*'(\.\/[^']+)'\s*\)/g)) {
+      assert.ok(path.resolve(dir, m[1]).startsWith(dir + path.sep), `${f} requires ${m[1]} outside install dir`);
+      assert.doesNotThrow(() => require.resolve(path.join(dir, m[1])), `${f} requires missing ${m[1]}`);
+    }
+  }
+  const r = spawnSync(process.execPath, ['-e', "require('./chisle-mcp-proxy.js')"], { cwd: dir, encoding: 'utf8', timeout: 10000 });
+  assert.doesNotMatch(r.stderr, /Cannot find module/);
+  fs.rmSync(home, { recursive: true, force: true });
+  fs.rmSync(xdg, { recursive: true, force: true });
+});
+
+test('entries wrapped by older versions (command "node") are still recognised and unwrap exactly', () => {
+  const { home, xdg, env } = isolated();
+  const file = path.join(home, '.cursor', 'mcp.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const proxy = path.join(xdg, 'chisle', 'mcp-proxy', 'chisle-mcp-proxy.js');
+  fs.writeFileSync(file, JSON.stringify({ mcpServers: { old: { command: 'node', args: [proxy, '--', 'npx', '-y', 'srv'] } } }));
+  assert.match(cli(['mcp', 'status', '--only', 'cursor'], env).out, /1\/1 stdio server\(s\) wrapped/);
+  assert.match(cli(['mcp', 'wrap'], env).out, /nothing to wrap/);
+  cli(['mcp', 'unwrap'], env);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).mcpServers.old, { command: 'npx', args: ['-y', 'srv'] });
   fs.rmSync(home, { recursive: true, force: true });
   fs.rmSync(xdg, { recursive: true, force: true });
 });
