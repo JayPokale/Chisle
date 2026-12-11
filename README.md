@@ -253,6 +253,8 @@ Per-agent setup, upgrading and config: [docs/usage.md](docs/usage.md).
 
 <p align="center"><a href="https://github.com/JayPokale/Chisle/stargazers">⭐ Star the repo</a>: it costs zero tokens. · <a href="https://github.com/JayPokale">Follow @JayPokale</a> for more tools.</p>
 
+<p align="center"><sub>Also by me: a free <a href="https://jaypokale.me/n8n-workflow-checker">n8n workflow checker</a> that finds broken references and leaked keys in your workflows, in the browser.</sub></p>
+
 <p align="center">
   <a href="https://github.com/JayPokale/Chisle/graphs/contributors"><img src="https://contrib.rocks/image?repo=JayPokale/Chisle" alt="Contributors"></a>
 </p>
