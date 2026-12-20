@@ -14,6 +14,8 @@ const { spawn, spawnSync } = require('child_process');
 
 // State (spill/dedup) must not leak into ~/.claude during tests.
 process.env.CHISLE_STATE_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'chisle-oc-'));
+// Do not load an installed OpenCode skill from the real user config.
+process.env.OPENCODE_CONFIG_DIR = process.env.CHISLE_STATE_DIR;
 
 const opencodeCore = require('../hooks/chisle-compress-output');
 const {
