@@ -176,6 +176,9 @@ function dropTapPasses(lines) {
   const out = [];
   for (let i = 0; i < lines.length; i++) {
     if (/^\s*ok \d+ - /.test(lines[i])) {
+      // A skip says which test did not run and why: keep the line, like
+      // goVerbose keeps --- SKIP and the spec reporter shows ﹣ lines.
+      if (/ # (?:SKIP|TODO)\b/i.test(lines[i])) out.push(lines[i]);
       if (lines[i + 1] && /^\s*---$/.test(lines[i + 1])) {
         let j = i + 2;
         while (j < lines.length && !/^\s*\.\.\.$/.test(lines[j])) j++;

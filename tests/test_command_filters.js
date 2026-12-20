@@ -120,6 +120,14 @@ test('node --test TAP: passing blocks dropped, failing block kept whole', () => 
   assert.ok(out.includes('# fail 1'));
 });
 
+test('node --test TAP: skipped and todo tests keep their line, not their block', () => {
+  const text = TAP.replace('ok 3 - case 1', 'ok 3 - case 1 # SKIP needs symlinks')
+    .replace('ok 4 - case 2', 'ok 4 - case 2 # TODO later');
+  const out = filterCommand('node --test --test-reporter=tap', text);
+  assert.ok(out.includes('ok 3 - case 1 # SKIP needs symlinks') && out.includes('ok 4 - case 2 # TODO later'));
+  assert.ok(!out.includes('duration_ms: 0.1') && !out.includes('duration_ms: 0.2') && !/^ok 2 /m.test(out));
+});
+
 test('spec reporters: ticks dropped, crosses kept', () => {
   const text = Array.from({ length: 20 }, (_, i) => `✔ case ${i} (1ms)`).concat(['✖ broken (2ms)', 'ℹ fail 1']).join('\n');
   const out = filterCommand('npm test', text);
