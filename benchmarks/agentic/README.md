@@ -48,7 +48,10 @@ envelopes to a file instead, and `TRANSCRIPT_DIR=dir` keeps the transcripts so
 `node benchmarks/agentic/sentry/export.js <raw-dir> <transcript-dir> <model>` can send
 them later (Sentry drops spans older than about five days). Each cell's traced cost is
 checked against Claude Code's own `total_cost_usd`; the runner prints any cell that
-is off by more than 1%.
+is off by more than 1%. Cache writes are priced per lifetime (1.25x input for 5 minutes, 2x for 1 hour) from the split
+the transcript records: on a Claude subscription Claude Code writes 1-hour entries, which Sentry's
+own price table would charge at the 5-minute rate. The `ttl5m` arm sets `CLAUDE_CODE_PROMPT_CACHE_TTL=5m`.
+Custom span attributes avoid the word "token" in their names: Sentry's default data scrubber drops those.
 
 ## The fixtures
 

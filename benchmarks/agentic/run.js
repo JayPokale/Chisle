@@ -12,6 +12,8 @@
 //   rtk-chisle-hook = chisle-hook plus that same rtk hook
 //   lean = bare agent minus the claude.ai connector and skill listings Claude Code injects
 //   into every session (disableClaudeAiConnectors setting, --disable-slash-commands)
+//   ttl5m = bare agent with CLAUDE_CODE_PROMPT_CACHE_TTL=5m (a subscription login
+//   otherwise writes 1-hour cache entries, billed at 2x input instead of 1.25x)
 //   readguard = bare agent plus only chisle-run.js's Read hook: a Read on a directory
 //   gets a listing instead of EISDIR (isolates that one fix)
 //   chisle-trim = chisle plus the deny list `npx chisle tools trim` writes for
@@ -38,7 +40,7 @@ const MODEL = process.argv[2] || 'claude-haiku-4-5-20251001';
 const SEEDS = Number(process.argv[3] || 3);
 const PAR = Number(process.argv[4] || 5);
 
-const KNOWN_ARMS = ['vanilla', 'lean', 'readguard', 'chisle', 'chisle-hook', 'chisle-trim', 'ponytail', 'caveman', 'rtk', 'rtk-chisle-hook'];
+const KNOWN_ARMS = ['vanilla', 'lean', 'ttl5m', 'readguard', 'chisle', 'chisle-hook', 'chisle-trim', 'ponytail', 'caveman', 'rtk', 'rtk-chisle-hook'];
 const ARMS = (process.env.ARMS || 'vanilla,chisle').split(',').map((a) => a.trim()).filter(Boolean);
 const unknown = ARMS.filter((a) => !KNOWN_ARMS.includes(a));
 if (unknown.length) { console.error(`unknown arm(s): ${unknown.join(', ')}; known: ${KNOWN_ARMS.join(', ')}`); process.exit(1); }
@@ -142,7 +144,7 @@ function runCell(c) {
     const args = ['-p', task, '--model', MODEL, '--output-format', 'stream-json', '--verbose', '--dangerously-skip-permissions'];
     const hooked = ['chisle-hook', 'rtk-chisle-hook', 'readguard'].includes(c.arm);
     if (c.arm === 'lean') args.push('--disable-slash-commands', '--settings', JSON.stringify({ disableClaudeAiConnectors: true }));
-    if (!['vanilla', 'lean', 'rtk', 'readguard'].includes(c.arm)) args.push('--append-system-prompt-file', path.join(ISO, RIVALS.includes(c.arm) ? c.arm + '.txt' : 'chisle.txt'));
+    if (!['vanilla', 'lean', 'ttl5m', 'rtk', 'readguard'].includes(c.arm)) args.push('--append-system-prompt-file', path.join(ISO, RIVALS.includes(c.arm) ? c.arm + '.txt' : 'chisle.txt'));
     if (c.arm === 'chisle-trim') args.push('--settings', TRIM_SETTINGS);
     let cfg = ISO;
     if (c.arm === 'rtk') args.push('--settings', RTK_SETTINGS);
@@ -160,7 +162,7 @@ function runCell(c) {
       cwd: repo,
       timeout: 300000,
       maxBuffer: 32 * 1024 * 1024,
-      env: { ...process.env, HOME: work, CLAUDE_CONFIG_DIR: cfg },
+      env: { ...process.env, HOME: work, CLAUDE_CONFIG_DIR: cfg, ...(c.arm === 'ttl5m' && { CLAUDE_CODE_PROMPT_CACHE_TTL: '5m' }) },
     }, (err, stdout) => {
       const rec = { fixture: c.fx, arm: c.arm, seed: c.seed };
       if (err && !stdout) {

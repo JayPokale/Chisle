@@ -18,17 +18,26 @@ const Sentry = require('@sentry/node');
 
 const CLIP = 4000; // chars of payload text per attribute; sizes are recorded unclipped
 
-// USD per million tokens [input, output]. Claude Code writes 1-hour cache entries
-// (2x input) and reads them at 0.1x; with these rates the per-call sum matches the
-// run's own total_cost_usd to the cent. Sentry's price table assumes 5-minute
-// writes (1.25x): on a traced run it priced $0.0552 against a $0.0696 bill, so the
-// cost is set here instead of left to Sentry.
+// USD per million tokens [input, output]. Cache reads bill at 0.1x input; cache
+// writes at 1.25x for a 5-minute entry and 2x for a 1-hour one. Claude Code picks
+// the TTL (1 hour on a Claude subscription, 5 minutes on an API key, unless
+// CLAUDE_CODE_PROMPT_CACHE_TTL says otherwise) and reports the split in
+// usage.cache_creation. Sentry prices every write at the 5-minute rate: on a traced
+// 1-hour run it showed $0.0552 against Claude Code's own $0.0696. So the cost is
+// set here, per TTL, and checked against total_cost_usd for every cell.
 const PRICES = { 'claude-haiku-4-5': [1, 5], 'claude-sonnet-4-5': [3, 15], 'claude-sonnet-4-6': [3, 15], 'claude-opus-4-5': [5, 25], 'claude-opus-4-6': [5, 25] };
+// Cache-write tokens by TTL; without a split, treat them as 5-minute writes (the API default).
+function ttlSplit(u) {
+  const cc = u.cache_creation || {};
+  const h1 = cc.ephemeral_1h_input_tokens || 0;
+  return { h1, m5: (u.cache_creation_input_tokens || 0) - h1 };
+}
 function costOf(model, u) {
   const key = Object.keys(PRICES).find((k) => String(model).startsWith(k));
   if (!key) return null; // unknown model: let Sentry price it
   const [i, o] = PRICES[key].map((p) => p / 1e6);
-  const c = { input: (u.input_tokens || 0) * i, cache_read: (u.cache_read_input_tokens || 0) * i * 0.1, cache_write: (u.cache_creation_input_tokens || 0) * i * 2, output: (u.output_tokens || 0) * o };
+  const { h1, m5 } = ttlSplit(u);
+  const c = { input: (u.input_tokens || 0) * i, cache_read: (u.cache_read_input_tokens || 0) * i * 0.1, cache_write: (h1 * 2 + m5 * 1.25) * i, output: (u.output_tokens || 0) * o };
   return { ...c, total: c.input + c.cache_read + c.cache_write + c.output };
 }
 
@@ -173,10 +182,11 @@ function exportCell({ transcript, rec, model, redact }) {
         'bench.tool_calls': run.tools.length,
         'bench.tool_errors': run.tools.filter((t) => t.error && !/^Exit code \d+/.test(t.output)).length,
         'bench.tool_result_bytes': toolBytes,
-        'bench.input_tokens': inTok,
-        'bench.cache_read_tokens': cacheRead,
-        'bench.cache_write_tokens': cacheWrite,
-        'bench.output_tokens': sum((u) => u.output_tokens || 0),
+        'bench.input': inTok,
+        'bench.cache_read': cacheRead,
+        'bench.cache_write': cacheWrite,
+        'bench.cache_write_1h': run.chats.reduce((a, c) => a + ttlSplit(c.usage).h1, 0),
+        'bench.output': sum((u) => u.output_tokens || 0),
         'bench.compressed_chars': rec.compressed_chars || 0,
         'bench.first_call_cache_read': first.cache_read_input_tokens || 0,
         'bench.first_call_cache_write': first.cache_creation_input_tokens || 0,
@@ -204,6 +214,10 @@ function exportCell({ transcript, rec, model, redact }) {
           'gen_ai.usage.input_tokens': inp,
           'gen_ai.usage.cache_read.input_tokens': cr,
           'gen_ai.usage.cache_creation.input_tokens': cw,
+          // Custom keys avoid the word "token": Sentry's default data scrubber
+          // drops any attribute named like one (gen_ai.usage.* are exempt).
+          'claude.cache_write_1h': ttlSplit(u).h1,
+          'claude.cache_write_5m': ttlSplit(u).m5,
           'gen_ai.usage.output_tokens': u.output_tokens || 0,
           'gen_ai.usage.total_tokens': inp + (u.output_tokens || 0),
           'gen_ai.response.finish_reasons': [c.stop || 'unknown'],
