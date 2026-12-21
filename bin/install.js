@@ -360,7 +360,7 @@ function installClaudeHooks(ctx) {
     { command: `"${node}" "${tracker}"`, marker: 'chisle-mode-tracker', timeout: 5, statusMessage: 'Tracking chisle mode...' });
   if (!IS_WIN) {
     SETTINGS.addCommandHook(settings, 'PreToolUse',
-      { command: `"${node}" "${runner}"`, marker: 'chisle-run', timeout: 5, matcher: 'Bash' });
+      { command: `"${node}" "${runner}"`, marker: 'chisle-run', timeout: 5, matcher: 'Bash|Read' });
   }
   SETTINGS.addCommandHook(settings, 'PostToolUse',
     { command: `"${node}" "${compress}"`, marker: 'chisle-compress-output', timeout: 10,

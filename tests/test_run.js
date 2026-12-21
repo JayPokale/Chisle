@@ -218,3 +218,47 @@ test('runner: --state-dir routes stats away from CLAUDE_CONFIG_DIR', { skip: pro
   assert.equal(fs.existsSync(path.join(claudeDir, '.chisle-compress-stats.json')), false);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('hook: Read on a directory gets a one-level listing instead of EISDIR', { skip: process.platform === 'win32' }, () => {
+  const cfg = fs.mkdtempSync(path.join(os.tmpdir(), 'chisle-readdir-'));
+  fs.writeFileSync(path.join(cfg, '.chisle-active'), 'on');
+  const proj = path.join(cfg, 'proj');
+  fs.mkdirSync(path.join(proj, 'src', 'lib'), { recursive: true });
+  fs.writeFileSync(path.join(proj, 'src', 'a.js'), 'x');
+  fs.writeFileSync(path.join(proj, 'package.json'), '{}');
+  const read = (file_path, extra = {}, env = {}) => {
+    const r = spawnSync(process.execPath, [RUNNER], {
+      input: JSON.stringify({ tool_name: 'Read', cwd: proj, permission_mode: 'bypassPermissions', tool_input: { file_path }, ...extra }),
+      encoding: 'utf8',
+      env: { ...process.env, CLAUDE_CONFIG_DIR: cfg, CHISLE_DEFAULT_MODE: 'on', CHISLE_COMPRESS_WRAP: '', ...env },
+    });
+    return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput.updatedInput.file_path : null;
+  };
+  const listing = read('src');
+  assert.ok(listing && listing.startsWith(path.join(cfg, 'chisle-spill')), listing);
+  const text = fs.readFileSync(listing, 'utf8');
+  assert.match(text, /src is a directory, which Read cannot open/);
+  assert.deepEqual(text.trim().split('\n').slice(1), ['a.js', 'lib/']);
+  assert.ok(read(proj), 'absolute path');
+  assert.equal(read('package.json'), null, 'a file is read as usual');
+  assert.equal(read('missing'), null, 'a missing path keeps its own error');
+  assert.equal(read('src', { permission_mode: 'default' }), null, 'bypassPermissions only');
+  assert.ok(read('src', { permission_mode: 'default' }, { CHISLE_COMPRESS_WRAP: '1' }), 'unless opted in');
+  assert.equal(read('src', {}, { CHISLE_COMPRESS_WRAP: '0' }), null);
+  fs.mkdirSync(path.join(proj, '.claude'));
+  fs.writeFileSync(path.join(proj, '.claude', 'settings.json'), JSON.stringify({ permissions: { deny: ['Read(./secrets/**)'] } }));
+  assert.equal(read('src'), null, 'any deny/ask Read rule turns it off');
+  fs.rmSync(cfg, { recursive: true, force: true });
+});
+
+test('listDirectory: sorted, directories marked, long listings capped', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chisle-list-'));
+  for (let i = 0; i < 205; i++) fs.writeFileSync(path.join(dir, `f${String(i).padStart(3, '0')}`), '');
+  fs.mkdirSync(path.join(dir, 'zz'));
+  const lines = require('../hooks/chisle-run').listDirectory(dir).trim().split('\n');
+  assert.equal(lines.length, 202);
+  assert.equal(lines[1], 'f000');
+  assert.equal(lines[201], '… 6 more');
+  assert.equal(require('../hooks/chisle-run').listDirectory(path.join(dir, 'f000')), null);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
