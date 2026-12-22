@@ -79,27 +79,58 @@ function rewriteCommand(cmd, prefix, guarded = new Set()) {
   return last < 0 ? null : out + cmd.slice(last);
 }
 
-// Programs named by deny/ask Bash rules in every settings file Claude Code
-// might read for this cwd. Over-matching only means we wrap less.
-function guardedPrograms(cwd, claudeDir) {
+// Deny/ask rules from every settings file Claude Code might read for this cwd.
+function permissionRules(cwd, claudeDir) {
   const files = [path.join(claudeDir, 'settings.json'), '/etc/claude-code/managed-settings.json',
     '/Library/Application Support/ClaudeCode/managed-settings.json'];
   for (let d = cwd ? path.resolve(cwd) : null; d; d = path.dirname(d) === d ? null : path.dirname(d)) {
     files.push(path.join(d, '.claude', 'settings.json'), path.join(d, '.claude', 'settings.local.json'));
   }
-  const out = new Set();
+  const rules = [];
   for (const f of files) {
     let perms;
     try { perms = JSON.parse(fs.readFileSync(f, 'utf8')).permissions; } catch (_) { continue; }
     for (const rule of [].concat((perms && perms.deny) || [], (perms && perms.ask) || [])) {
-      if (typeof rule !== 'string') continue;
-      const m = rule.match(/^Bash(?:\((.*)\))?$/);
-      if (!m) continue;
-      const word = (m[1] || '').trim().split(/[\s:]/)[0];
-      out.add(!word || word.includes('*') ? '*' : word);
+      if (typeof rule === 'string') rules.push(rule);
     }
   }
+  return rules;
+}
+
+// Programs named by deny/ask Bash rules. Over-matching only means we wrap less.
+function guardedPrograms(cwd, claudeDir) {
+  const out = new Set();
+  for (const rule of permissionRules(cwd, claudeDir)) {
+    const m = rule.match(/^Bash(?:\((.*)\))?$/);
+    if (!m) continue;
+    const word = (m[1] || '').trim().split(/[\s:]/)[0];
+    out.add(!word || word.includes('*') ? '*' : word);
+  }
   return out;
+}
+
+// Read on a directory fails with EISDIR, and the agent's next move is an
+// `ls`: one wasted round trip. Traced agentic runs hit it in 7 of 36 cells,
+// in every arm. So Read gets a one-level listing, spilled next to the other
+// Chisle spills, instead. Skipped when any deny/ask rule names Read: a
+// listing must not reveal what such a rule hides.
+const LIST_MAX = 200;
+function listDirectory(dir) {
+  let entries;
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (_) { return null; }
+  const names = entries.map((e) => e.name + (e.isDirectory() ? '/' : '')).sort();
+  return `${dir} is a directory, which Read cannot open, so Chisle listed it (one level, directories end in /):\n`
+    + names.slice(0, LIST_MAX).join('\n') + (names.length > LIST_MAX ? `\n… ${names.length - LIST_MAX} more` : '') + '\n';
+}
+
+function readDirectory(toolInput, cwd, claudeDir) {
+  if (typeof toolInput.file_path !== 'string') return null;
+  const target = path.resolve(cwd || '.', toolInput.file_path);
+  let st;
+  try { st = fs.statSync(target); } catch (_) { return null; }
+  if (!st.isDirectory() || permissionRules(cwd, claudeDir).some((r) => /^Read(\(|$)/.test(r))) return null;
+  const text = listDirectory(target);
+  return text && require('./chisle-compress-output').spill(text, 'Read-dir', claudeDir);
 }
 
 // Programs named by deny/ask rules in Antigravity CLI settings.json.
@@ -153,12 +184,21 @@ function hook(input) {
     return;
   }
 
-  if (payload.tool_name !== 'Bash') return;
+  if (payload.tool_name !== 'Bash' && payload.tool_name !== 'Read') return;
   if (payload.permission_mode !== 'bypassPermissions' && env.CHISLE_COMPRESS_WRAP !== '1') return;
   const { getClaudeDir, readFlag } = require('./chisle-config');
   const mode = readFlag(path.join(getClaudeDir(), '.chisle-active'));
   if (!mode || mode === 'off') return;
   const toolInput = payload.tool_input || {};
+  if (payload.tool_name === 'Read') {
+    const listing = readDirectory(toolInput, payload.cwd, getClaudeDir());
+    if (listing) {
+      process.stdout.write(JSON.stringify({
+        hookSpecificOutput: { hookEventName: 'PreToolUse', updatedInput: { file_path: listing } },
+      }));
+    }
+    return;
+  }
   const next = rewriteCommand(toolInput.command, prefix, guardedPrograms(payload.cwd, getClaudeDir()));
   if (!next) return;
   process.stdout.write(JSON.stringify({
@@ -224,4 +264,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { segments, rewriteCommand, guardedPrograms };
+module.exports = { segments, rewriteCommand, guardedPrograms, listDirectory };

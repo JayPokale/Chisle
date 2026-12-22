@@ -7,14 +7,24 @@
 // sees the test: test.js is copied in AFTER the run and decides pass/fail.
 //
 // Usage: node benchmarks/agentic/run.js [model] [seeds] [parallel]
-//   ARMS=vanilla,chisle,chisle-hook,chisle-trim,ponytail,caveman,rtk,rtk-chisle-hook  arms to run (default: vanilla,chisle)
+//   ARMS=vanilla,lean,readguard,chisle,chisle-hook,chisle-trim,ponytail,caveman,rtk,rtk-chisle-hook  arms to run (default: vanilla,chisle)
 //   rtk = bare agent plus RTK's PreToolUse rewrite hook (`rtk hook claude`);
 //   rtk-chisle-hook = chisle-hook plus that same rtk hook
+//   lean = bare agent minus the claude.ai connector and skill listings Claude Code injects
+//   into every session (disableClaudeAiConnectors setting, --disable-slash-commands)
+//   ttl5m = bare agent with CLAUDE_CODE_PROMPT_CACHE_TTL=5m (a subscription login
+//   otherwise writes 1-hour cache entries, billed at 2x input instead of 1.25x)
+//   readguard = bare agent plus only chisle-run.js's Read hook: a Read on a directory
+//   gets a listing instead of EISDIR (isolates that one fix)
 //   chisle-trim = chisle plus the deny list `npx chisle tools trim` writes for
 //   tools a coding loop never calls (TRIM_TOOLS overrides the list)
 //   PONYTAIL_SKILL, CAVEMAN_SKILL=path  rival SKILL.md (default: installed plugin cache)
 //   CHISLE_SKILL=path                candidate ruleset for the chisle arms (default: skills/chisle/SKILL.md)
 //   FIXTURES=noisylog,reuse          run only these fixtures (default: all)
+//   SENTRY_DSN=dsn                   also send every cell to Sentry Agent Tracing (needs
+//                                    `npm install --prefix benchmarks/agentic/sentry`);
+//                                    SENTRY_DRY_RUN=file writes the envelopes there instead
+//   CLAUDE_CREDS=path                credentials file to copy (default: ~/.claude/.credentials.json)
 //   RAW_DIR=path                     where cells go (default: ./raw); use a fresh
 //                                    dir when the ruleset changes, or old cells
 //                                    are reused as if they were new
@@ -30,7 +40,7 @@ const MODEL = process.argv[2] || 'claude-haiku-4-5-20251001';
 const SEEDS = Number(process.argv[3] || 3);
 const PAR = Number(process.argv[4] || 5);
 
-const KNOWN_ARMS = ['vanilla', 'chisle', 'chisle-hook', 'chisle-trim', 'ponytail', 'caveman', 'rtk', 'rtk-chisle-hook'];
+const KNOWN_ARMS = ['vanilla', 'lean', 'ttl5m', 'readguard', 'chisle', 'chisle-hook', 'chisle-trim', 'ponytail', 'caveman', 'rtk', 'rtk-chisle-hook'];
 const ARMS = (process.env.ARMS || 'vanilla,chisle').split(',').map((a) => a.trim()).filter(Boolean);
 const unknown = ARMS.filter((a) => !KNOWN_ARMS.includes(a));
 if (unknown.length) { console.error(`unknown arm(s): ${unknown.join(', ')}; known: ${KNOWN_ARMS.join(', ')}`); process.exit(1); }
@@ -42,7 +52,8 @@ const RAW = process.env.RAW_DIR ? path.resolve(process.env.RAW_DIR) : path.join(
 fs.mkdirSync(RAW, { recursive: true });
 
 const ISO = fs.mkdtempSync(path.join(os.tmpdir(), 'chisle-agentic-'));
-fs.copyFileSync(path.join(os.homedir(), '.claude', '.credentials.json'), path.join(ISO, '.credentials.json'));
+fs.copyFileSync(process.env.CLAUDE_CREDS || path.join(os.homedir(), '.claude', '.credentials.json'), path.join(ISO, '.credentials.json'));
+const SENTRY = process.env.SENTRY_DSN || process.env.SENTRY_DRY_RUN ? require('./sentry/export.js') : null;
 const skill = fs.readFileSync(process.env.CHISLE_SKILL || path.join(HERE, '..', '..', 'skills', 'chisle', 'SKILL.md'), 'utf8');
 const body = skill.split(/^---\s*$/m).slice(2).join('---').trim();
 if (!body) { console.error('empty chisle system prompt'); process.exit(1); }
@@ -70,6 +81,8 @@ process.on('exit', () => fs.rmSync(ISO, { recursive: true, force: true }));
 const plugin = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude-plugin', 'plugin.json'), 'utf8'));
 const TRIM_SETTINGS = JSON.stringify({ permissions: { deny: (process.env.TRIM_TOOLS || 'Workflow,ScheduleWakeup,ReportFindings,ShareOnboardingGuide,SendFeedback').split(',') } });
 const HOOK_SETTINGS = JSON.stringify({ hooks: { PreToolUse: plugin.hooks.PreToolUse, PostToolUse: plugin.hooks.PostToolUse } })
+  .split('${CLAUDE_PLUGIN_ROOT}').join(ROOT);
+const READ_SETTINGS = JSON.stringify({ hooks: { PreToolUse: plugin.hooks.PreToolUse.map((e) => ({ ...e, matcher: 'Read' })) } })
   .split('${CLAUDE_PLUGIN_ROOT}').join(ROOT);
 // RTK arms: the hook `rtk init -g` installs, so the arm matches a real RTK user.
 const RTK_HOOK = [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'rtk hook claude' }] }];
@@ -129,8 +142,9 @@ function runCell(c) {
 
     // stream-json, so each cell also records the tool calls it made, not only totals.
     const args = ['-p', task, '--model', MODEL, '--output-format', 'stream-json', '--verbose', '--dangerously-skip-permissions'];
-    const hooked = c.arm === 'chisle-hook' || c.arm === 'rtk-chisle-hook';
-    if (c.arm !== 'vanilla' && c.arm !== 'rtk') args.push('--append-system-prompt-file', path.join(ISO, RIVALS.includes(c.arm) ? c.arm + '.txt' : 'chisle.txt'));
+    const hooked = ['chisle-hook', 'rtk-chisle-hook', 'readguard'].includes(c.arm);
+    if (c.arm === 'lean') args.push('--disable-slash-commands', '--settings', JSON.stringify({ disableClaudeAiConnectors: true }));
+    if (!['vanilla', 'lean', 'ttl5m', 'rtk', 'readguard'].includes(c.arm)) args.push('--append-system-prompt-file', path.join(ISO, RIVALS.includes(c.arm) ? c.arm + '.txt' : 'chisle.txt'));
     if (c.arm === 'chisle-trim') args.push('--settings', TRIM_SETTINGS);
     let cfg = ISO;
     if (c.arm === 'rtk') args.push('--settings', RTK_SETTINGS);
@@ -141,14 +155,14 @@ function runCell(c) {
       fs.mkdirSync(cfg);
       fs.copyFileSync(path.join(ISO, '.credentials.json'), path.join(cfg, '.credentials.json'));
       fs.writeFileSync(path.join(cfg, '.chisle-active'), 'on');
-      args.push('--settings', c.arm === 'rtk-chisle-hook' ? RTK_HOOK_SETTINGS : HOOK_SETTINGS);
+      args.push('--settings', c.arm === 'rtk-chisle-hook' ? RTK_HOOK_SETTINGS : c.arm === 'readguard' ? READ_SETTINGS : HOOK_SETTINGS);
     }
 
     execFile('claude', args, {
       cwd: repo,
       timeout: 300000,
       maxBuffer: 32 * 1024 * 1024,
-      env: { ...process.env, HOME: work, CLAUDE_CONFIG_DIR: cfg },
+      env: { ...process.env, HOME: work, CLAUDE_CONFIG_DIR: cfg, ...(c.arm === 'ttl5m' && { CLAUDE_CODE_PROMPT_CACHE_TTL: '5m' }) },
     }, (err, stdout) => {
       const rec = { fixture: c.fx, arm: c.arm, seed: c.seed };
       if (err && !stdout) {
@@ -176,6 +190,7 @@ function runCell(c) {
         rec.input_tokens = d.usage ? (d.usage.input_tokens || 0) + (d.usage.cache_creation_input_tokens || 0) + (d.usage.cache_read_input_tokens || 0) : 0;
         rec.cost_usd = d.total_cost_usd || 0;
         rec.turns = d.num_turns || 0;
+        rec.session_id = d.session_id;
         rec.answer = redact((d.result || '').trim());
         rec.tool_calls = calls;
         rec.request_prompts = [...prompts.values()];
@@ -220,6 +235,17 @@ function runCell(c) {
           rec.deps_added = Object.keys({ ...(pkg.dependencies || {}), ...(pkg.devDependencies || {}) });
         } catch (_) { rec.deps_added = []; }
       }
+      if (SENTRY && rec.session_id) {
+        // The transcript sits in the cell's config dir; hooked arms delete it with the work dir.
+        const proj = path.join(cfg, 'projects');
+        const transcript = fs.existsSync(proj) && fs.readdirSync(proj).map((p) => path.join(proj, p, rec.session_id + '.jsonl')).find((p) => fs.existsSync(p));
+        if (transcript && process.env.TRANSCRIPT_DIR) fs.copyFileSync(transcript, path.join(process.env.TRANSCRIPT_DIR, `${c.fx}__${c.arm}__${c.seed}.jsonl`));
+        if (transcript) {
+          const sent = SENTRY.exportCell({ transcript, rec, model: MODEL, redact });
+          // Self-check: the per-call costs Sentry gets must add up to Claude Code's own bill.
+          if (sent.tracedCost !== null && Math.abs(sent.tracedCost - rec.cost_usd) > 0.01 * rec.cost_usd) console.log(`  ${c.fx}/${c.arm}/${c.seed} traced cost ${sent.tracedCost.toFixed(4)} != reported ${rec.cost_usd.toFixed(4)}`);
+        } else console.log(`  ${c.fx}/${c.arm}/${c.seed} no transcript, not sent to Sentry`);
+      }
       fs.writeFileSync(outPath(c), JSON.stringify(rec, null, 1));
       fs.rmSync(work, { recursive: true, force: true });
       console.log(`  ${c.fx}/${c.arm}/${c.seed} ${rec.error ? 'ERROR' : rec.pass ? 'PASS' : 'FAIL'}`);
@@ -234,5 +260,6 @@ function runCell(c) {
     while (queue.length && !limited) await runCell(queue.shift());
   }));
   if (limited) console.log('\nSTOPPED: usage limit reached. No partial cells were written; re-run to resume.');
+  if (SENTRY) console.log(await SENTRY.flush() ? 'sent to Sentry' : 'Sentry flush timed out');
   console.log('done -> ' + RAW);
 })();
