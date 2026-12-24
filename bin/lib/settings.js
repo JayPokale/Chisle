@@ -6,7 +6,7 @@
 //
 // Public API:
 //   readSettings(path)                  → object, {}, or null on hard parse failure
-//   writeSettings(path, obj)            → atomic write, mode 0600
+//   writeSettings(path, obj)            → atomic write, mode 0600, follows symlinks
 //   stripJsonComments(src)              → comment + trailing-comma stripped
 //   validateHookFields(settings)        → mutates: drops malformed hook entries
 //   hasHook(settings, ev, marker)       → idempotency probe
@@ -67,13 +67,30 @@ function readSettings(p) {
 }
 
 // ── writeSettings ──────────────────────────────────────────────────────────
-// Atomic: temp + rename. mode 0600 (settings often holds tokens).
+// The file a chain of symlinks points at (it may not exist yet). Renaming over
+// the link itself would cut it loose from a dotfiles repo.
+function followLinks(p) {
+  for (let hops = 0; hops < 40; hops++) {
+    let link;
+    try { link = fs.readlinkSync(p); } catch (_) { return p; }  // not a link, or missing
+    // A relative link is relative to the real folder it sits in.
+    p = path.resolve(fs.realpathSync(path.dirname(p)), link);
+  }
+  throw new Error(`too many levels of symbolic links: ${p}`);
+}
+
+// Atomic: temp + rename. mode 0600 (settings often holds tokens), except that
+// the target of a symlink keeps the mode it already has.
 function writeSettings(p, obj) {
-  const dir = path.dirname(p);
+  const target = followLinks(p);
+  let mode = 0o600;
+  if (target !== p) { try { mode = fs.statSync(target).mode & 0o777; } catch (_) {} }
+  const dir = path.dirname(target);
   fs.mkdirSync(dir, { recursive: true });
-  const tmp = path.join(dir, `.${path.basename(p)}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`);
+  const tmp = path.join(dir, `.${path.basename(target)}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`);
   fs.writeFileSync(tmp, JSON.stringify(obj, null, 2) + '\n', { mode: 0o600 });
-  fs.renameSync(tmp, p);
+  if (mode !== 0o600) fs.chmodSync(tmp, mode);  // writeFileSync's mode is cut by the umask
+  fs.renameSync(tmp, target);
 }
 
 // ── validateHookFields ─────────────────────────────────────────────────────
