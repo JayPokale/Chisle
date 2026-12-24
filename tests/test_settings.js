@@ -154,3 +154,12 @@ test('writeSettings resolves a relative link from the real folder it sits in', {
   assert.deepEqual(JSON.parse(fs.readFileSync(real, 'utf8')), { a: 1 });
   fs.rmSync(dir, { recursive: true });
 });
+
+test('writeSettings removes its temp file when the write fails', () => {
+  const dir = tmp();
+  const p = path.join(dir, 'settings.json');
+  fs.mkdirSync(p);  // a folder cannot be renamed over
+  assert.throws(() => S.writeSettings(p, { a: 1 }));
+  assert.deepEqual(fs.readdirSync(dir), ['settings.json']);
+  fs.rmSync(dir, { recursive: true });
+});

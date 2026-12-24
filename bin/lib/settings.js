@@ -89,8 +89,13 @@ function writeSettings(p, obj) {
   fs.mkdirSync(dir, { recursive: true });
   const tmp = path.join(dir, `.${path.basename(target)}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`);
   fs.writeFileSync(tmp, JSON.stringify(obj, null, 2) + '\n', { mode: 0o600 });
-  if (mode !== 0o600) fs.chmodSync(tmp, mode);  // writeFileSync's mode is cut by the umask
-  fs.renameSync(tmp, target);
+  try {
+    if (mode !== 0o600) fs.chmodSync(tmp, mode);  // writeFileSync's mode is cut by the umask
+    fs.renameSync(tmp, target);
+  } catch (e) {
+    fs.rmSync(tmp, { force: true });  // it holds the settings; don't leave it in a dotfiles repo
+    throw e;
+  }
 }
 
 // ── validateHookFields ─────────────────────────────────────────────────────
