@@ -23,7 +23,8 @@ const crypto = require('crypto');
 
 // ── stripJsonComments ──────────────────────────────────────────────────────
 // State machine tracking string + escape state so a comment-looking sequence
-// inside a quoted string survives. Trailing commas swept in a final pass.
+// inside a quoted string survives. Trailing commas swept in a final pass that
+// skips strings too.
 function stripJsonComments(src) {
   if (typeof src !== 'string') return src;
   let out = '';
@@ -46,7 +47,8 @@ function stripJsonComments(src) {
     if (c === '/' && next === '*') { inBlock = true; i += 2; continue; }
     out += c; i++;
   }
-  return out.replace(/,(\s*[}\]])/g, '$1');
+  // Strings are matched first and put back, so only commas outside them go.
+  return out.replace(/("[^"\\]*(?:\\.[^"\\]*)*")|,(\s*[}\]])/g, (_, str, close) => str || close);
 }
 
 // ── readSettings ───────────────────────────────────────────────────────────
