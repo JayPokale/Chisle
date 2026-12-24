@@ -32,6 +32,12 @@ test('readSettings parses JSONC with trailing commas', () => {
   fs.rmSync(dir, { recursive: true });
 });
 
+test('the trailing-comma sweep leaves string values alone', () => {
+  const rules = ['Bash(grep -E "[0-9]{1,}" *)', 'Bash(echo [a,])', 'a, }'];
+  const src = '{\n  // c\n  "allow": ' + JSON.stringify(rules) + ',\n}';
+  assert.deepEqual(JSON.parse(S.stripJsonComments(src)), { allow: rules });
+});
+
 test('readSettings returns {} for missing, null for garbage', () => {
   assert.deepEqual(S.readSettings('/tmp/chisle-nope-xyz.json'), {});
   const dir = tmp();
