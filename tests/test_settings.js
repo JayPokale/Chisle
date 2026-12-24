@@ -11,6 +11,7 @@ const os = require('os');
 const path = require('path');
 
 const S = require('../bin/lib/settings.js');
+const { symlinkSkip } = require('./fixtures/symlinks.js');
 
 function tmp() { return fs.mkdtempSync(path.join(os.tmpdir(), 'chisle-set-')); }
 
@@ -101,5 +102,64 @@ test('writeSettings produces valid JSON with trailing newline', () => {
   const raw = fs.readFileSync(p, 'utf8');
   assert.ok(raw.endsWith('\n'));
   assert.deepEqual(JSON.parse(raw), { a: 1 });
+  fs.rmSync(dir, { recursive: true });
+});
+
+test('writeSettings writes through a symlink and leaves it in place', { skip: symlinkSkip }, () => {
+  const dir = tmp();
+  fs.mkdirSync(path.join(dir, 'claude'));
+  fs.mkdirSync(path.join(dir, 'dotfiles'));
+  const real = path.join(dir, 'dotfiles', 'settings.json');
+  const link = path.join(dir, 'claude', 'settings.json');
+  fs.writeFileSync(real, '{}');
+  fs.chmodSync(real, 0o664);
+  const mode = fs.statSync(real).mode;
+  fs.symlinkSync(path.join('..', 'dotfiles', 'settings.json'), link);
+  S.writeSettings(link, { a: 1 });
+  assert.ok(fs.lstatSync(link).isSymbolicLink());
+  assert.deepEqual(JSON.parse(fs.readFileSync(real, 'utf8')), { a: 1 });
+  assert.equal(fs.statSync(real).mode, mode);
+  fs.rmSync(dir, { recursive: true });
+});
+
+test('writeSettings creates the target of a dangling chain of symlinks', { skip: symlinkSkip }, () => {
+  const dir = tmp();
+  const real = path.join(dir, 'dotfiles', 'settings.json');
+  const link = path.join(dir, 'settings.json');
+  fs.symlinkSync(real, path.join(dir, 'middle.json'));
+  fs.symlinkSync('middle.json', link);
+  S.writeSettings(link, { a: 1 });
+  assert.ok(fs.lstatSync(link).isSymbolicLink());
+  assert.deepEqual(JSON.parse(fs.readFileSync(real, 'utf8')), { a: 1 });
+  fs.rmSync(dir, { recursive: true });
+});
+
+test('writeSettings refuses a symlink loop', { skip: symlinkSkip }, () => {
+  const dir = tmp();
+  const link = path.join(dir, 'settings.json');
+  fs.symlinkSync('settings.json', link);
+  assert.throws(() => S.writeSettings(link, { a: 1 }), /symbolic links/);
+  assert.ok(fs.lstatSync(link).isSymbolicLink());
+  fs.rmSync(dir, { recursive: true });
+});
+
+test('writeSettings resolves a relative link from the real folder it sits in', { skip: symlinkSkip }, () => {
+  const dir = tmp();
+  fs.mkdirSync(path.join(dir, 'dotfiles', 'claude'), { recursive: true });
+  const real = path.join(dir, 'dotfiles', 'shared.json');
+  fs.writeFileSync(real, '{}');
+  fs.symlinkSync(path.join('..', 'shared.json'), path.join(dir, 'dotfiles', 'claude', 'settings.json'));
+  fs.symlinkSync(path.join(dir, 'dotfiles', 'claude'), path.join(dir, '.claude'), 'junction');
+  S.writeSettings(path.join(dir, '.claude', 'settings.json'), { a: 1 });
+  assert.deepEqual(JSON.parse(fs.readFileSync(real, 'utf8')), { a: 1 });
+  fs.rmSync(dir, { recursive: true });
+});
+
+test('writeSettings removes its temp file when the write fails', () => {
+  const dir = tmp();
+  const p = path.join(dir, 'settings.json');
+  fs.mkdirSync(p);  // a folder cannot be renamed over
+  assert.throws(() => S.writeSettings(p, { a: 1 }));
+  assert.deepEqual(fs.readdirSync(dir), ['settings.json']);
   fs.rmSync(dir, { recursive: true });
 });
