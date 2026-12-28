@@ -28,6 +28,31 @@ ARMS=vanilla,chisle,chisle-hook RAW_DIR=benchmarks/agentic/raw-2 node benchmarks
 ARMS=vanilla,chisle,chisle-hook RAW_DIR=benchmarks/agentic/raw-2 node benchmarks/agentic/score.js
 ```
 
+## Tracing runs in Sentry
+
+Totals per cell say *that* an arm cost more; a trace says *which call* did it.
+With `SENTRY_DSN` set, every cell also goes to [Sentry Agent Tracing](https://docs.sentry.io/product/agents/)
+as one trace: an `invoke_agent` span for the run (tagged `bench.arm`, `bench.fixture`,
+`bench.seed`, `bench.pass`), one `chat` span per API request (input, cache-read,
+cache-write and output tokens, cost) and one `execute_tool` span per tool call
+(arguments, result, result size, errors).
+
+```bash
+npm install --prefix benchmarks/agentic/sentry       # @sentry/node stays out of Chisle's own package.json
+SENTRY_DSN=https://...ingest.sentry.io/... node benchmarks/agentic/run.js claude-haiku-4-5-20251001 3
+```
+
+The spans come from the session transcript Claude Code writes for each run, which
+timestamps every message; `stream-json` does not. `SENTRY_DRY_RUN=file` writes the
+envelopes to a file instead, and `TRANSCRIPT_DIR=dir` keeps the transcripts so
+`node benchmarks/agentic/sentry/export.js <raw-dir> <transcript-dir> <model>` can send
+them later (Sentry drops spans older than about five days). Each cell's traced cost is
+checked against Claude Code's own `total_cost_usd`; the runner prints any cell that
+is off by more than 1%. Cache writes are priced per lifetime (1.25x input for 5 minutes, 2x for 1 hour) from the split
+the transcript records: on a Claude subscription Claude Code writes 1-hour entries, which Sentry's
+own price table would charge at the 5-minute rate. The `ttl5m` arm sets `CLAUDE_CODE_PROMPT_CACHE_TTL=5m`.
+Custom span attributes avoid the word "token" in their names: Sentry's default data scrubber drops those.
+
 ## The fixtures
 
 | fixture | the trap | what the hidden test catches |

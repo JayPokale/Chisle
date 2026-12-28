@@ -1,0 +1,9 @@
+{
+  "name": "chisle-bench-sentry",
+  "private": true,
+  "description": "Optional: export agentic benchmark runs to Sentry Agent Tracing. Installed only when you want it.",
+  "dependencies": {
+    "@sentry/conventions": "^0.38.0",
+    "@sentry/node": "^11.29.0"
+  }
+}
