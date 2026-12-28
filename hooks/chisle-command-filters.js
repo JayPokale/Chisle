@@ -146,8 +146,10 @@ const DROP = [
   ['progress', /^\s+(?:Compiling|Checking|Downloaded|Downloading|Fresh|Locking|Adding|Blocking) \S|^\s+Updating crates\.io index$|^go: (?:downloading|finding|extracting) /],
   // docker pull / buildkit
   ['progress', /^[0-9a-f]{12}: (?:Pulling fs layer|Waiting|Verifying Checksum|Download complete|Pull complete|Already exists|Downloading|Extracting)|^#\d+ (?:sha256:[0-9a-f]+ [\d.]+[kMG]?B \/|transferring |extracting sha256:)/],
-  // passing tests: pytest dots/-v, jest/vitest/mocha/node spec ticks, cargo, go
-  ['test', /^\S+\.py\s+[.sx]+\s*\[\s*\d+%\]$|^\S+::\S.*\sPASSED(?:\s+\[\s*\d+%\])?$|^\s*[✓✔√]\s|^\s*PASS\s+\S|^\s*▶\s|^test \S+ \.\.\. ok$|^\s*--- PASS: |^\s*# Subtest: /],
+  // passing tests: pytest dots/-v, jest/vitest/mocha/node spec ticks, cargo, go.
+  // A node spec todo also gets a tick (`✔ name (1ms) # TODO` or `# <reason>`):
+  // kept, like TAP's `ok N - name # TODO`.
+  ['test', /^\S+\.py\s+[.sx]+\s*\[\s*\d+%\]$|^\S+::\S.*\sPASSED(?:\s+\[\s*\d+%\])?$|^\s*[✓✔√]\s(?!.*ms\) # )|^\s*PASS\s+\S|^\s*▶\s|^test \S+ \.\.\. ok$|^\s*--- PASS: |^\s*# Subtest: /],
   // cargo test scaffolding: build/run banners, per-suite headers, empty suites,
   // and the backtrace hint
   ['test', /^\s+Finished `|^\s+Running \S.* \(target[\\/]|^\s+Doc-tests \S+$|^running \d+ tests?$|^test result: ok\. 0 passed; 0 failed;|^note: run with `RUST_BACKTRACE=1`/],

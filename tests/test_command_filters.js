@@ -128,6 +128,21 @@ test('node --test TAP: skipped and todo tests keep their line, not their block',
   assert.ok(!out.includes('duration_ms: 0.1') && !out.includes('duration_ms: 0.2') && !/^ok 2 /m.test(out));
 });
 
+test('node --test spec: todo tests keep their line', () => {
+  const text = `✔ ok one (0.26ms)
+﹣ skipped one (0.03ms) # needs network
+✔ todo pass (0.03ms) # flaky on CI
+✔ plain todo (0.29ms) # TODO
+✔ name with # hash (0.34ms)
+ℹ skipped 1
+ℹ todo 2`;
+  assert.equal(filterCommand('node --test', text), `﹣ skipped one (0.03ms) # needs network
+✔ todo pass (0.03ms) # flaky on CI
+✔ plain todo (0.29ms) # TODO
+ℹ skipped 1
+ℹ todo 2`);
+});
+
 test('spec reporters: ticks dropped, crosses kept', () => {
   const text = Array.from({ length: 20 }, (_, i) => `✔ case ${i} (1ms)`).concat(['✖ broken (2ms)', 'ℹ fail 1']).join('\n');
   const out = filterCommand('npm test', text);
