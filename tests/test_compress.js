@@ -297,6 +297,42 @@ test('unknown shapes are skipped, never guessed', () => {
   assert.equal(rebuildResponse({ nothing: 1 }, 'c'), null);
 });
 
+test('a cut patch still names every file it changes', () => {
+  const body = Array.from({ length: 12 }, (_, i) => `+const value_${i} = compute(${i});`).join('\n');
+  const patch = (n) => Array.from({ length: n }, (_, f) => `diff --git a/src/f${f}.js b/src/f${f}.js\nindex 1111111..2222222 100644\n--- a/src/f${f}.js\n+++ b/src/f${f}.js\n@@ -1,12 +1,12 @@\n${body}`).join('\n');
+  for (const cmd of ['git diff', null]) {
+    const out = transform(patch(30), FULL, null, undefined, cmd);
+    for (let f = 0; f < 30; f++) assert.ok(out.includes(`src/f${f}.js`), `${cmd}: f${f}`);
+  }
+  // Files without a hunk, and one whose hunk starts right after the cut.
+  const odd = 'diff --git a/old.js b/new.js\nsimilarity index 100%\nrename from old.js\nrename to new.js\n' +
+    'diff --git a/logo.png b/logo.png\nnew file mode 100644\nindex 0000000..2222222\nBinary files /dev/null and b/logo.png differ\n' +
+    'diff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\n' +
+    'diff --cc merged.js\nindex 1111111,2222222..3333333\n--- a/merged.js\n+++ b/merged.js\n@@@ -1,1 -1,1 +1,1 @@@\n++x\n';
+  const last = `\ndiff --git a/last.js b/last.js\nindex 1111111..2222222 100644\n--- a/last.js\n+++ b/last.js\n@@ -1,39 +1,39 @@\n${Array(39).fill('+last').join('\n')}`;
+  for (const cmd of ['git diff', null]) {
+    const out = transform(`${patch(9)}\n${odd}${patch(9)}${last}`, FULL, null, undefined, cmd);
+    for (const f of ['new.js', 'logo.png', 'run.sh', 'merged.js', 'last.js']) assert.ok(out.includes(f), `${cmd}: ${f}`);
+  }
+  // A patch with no hunks at all, and log lines that only look like file lines.
+  const renames = Array.from({ length: 150 }, (_, i) => `diff --git a/old/f${i}.js b/new/f${i}.js\nsimilarity index 100%\nrename from old/f${i}.js\nrename to new/f${i}.js`).join('\n');
+  for (const [cmd, cut] of [['git diff -M', 'old/f60.js -> new/f60.js'], [null, 'b/new/f15.js']]) {
+    const out = transform(renames, { ...FULL, maxChars: 2000 }, null, undefined, cmd);
+    assert.ok(out.includes(cut) && /^\[\+\d+ more files\]$/m.test(out), out);
+  }
+  const log = Array.from({ length: 120 }, (_, i) => `GET /api/items/${i} -> 200 OK in ${i}ms`).join('\n');
+  const mixed = transform(`${log}\n${patch(30)}`, FULL, null, undefined, 'npm run check');
+  assert.ok(!/items\/80/.test(mixed), mixed);
+  for (let f = 0; f < 30; f++) assert.ok(mixed.includes(`src/f${f}.js`), `mixed: f${f}`);
+  // `git show REV:PATH` and `git log` without a patch have no files to name.
+  const source = Array.from({ length: 400 }, (_, i) => `pub fn handler_${i}(req: Request) -> Response {`).join('\n');
+  for (const cmd of ['git show HEAD:src/lib.rs', 'git log --oneline']) assert.ok(!/file line/.test(transform(source, FULL, null, undefined, cmd)), cmd);
+  const many = transform(patch(900), FULL, null, undefined, 'git diff');
+  assert.match(many, /^\[\+\d+ more files\]$/m);
+  assert.ok(many.length < 12000, String(many.length));
+  assert.ok(!/file line/.test(transform(bigOutput(500), FULL)));
+});
+
 // ── recoverable elision (spill) ─────────────────────────────────────────────
 // Destroying the middle made re-running the command the only way to get it
 // back: more expensive than the elision saved, and wrong for anything

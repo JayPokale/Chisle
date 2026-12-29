@@ -66,7 +66,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { getClaudeDir, getCopilotDir, getOpencodeStateDir, readFlag, getDefaultMode } = require('./chisle-config');
-const { filterCommand } = require('./chisle-command-filters');
+const { filterCommand, kindsFor } = require('./chisle-command-filters');
 
 // One threshold. Env overrides all.
 // These are the values the old 'full' level used — the default,
@@ -244,7 +244,7 @@ function compressForOpencode(toolName, text, opts) {
   let updated = filtered || text;
   if (updated.length > SCRUB_MIN && process.env.CHISLE_COMPRESS_SCRUB !== '0') updated = scrub(updated);
   if (updated.length > limits.maxChars && updated.split('\n').length > limits.headLines + limits.tailLines) {
-    const elided = compress(updated, limits, spillPath);
+    const elided = compress(updated, limits, spillPath, isGitPatch(opts.command, text));
     if (elided != null) updated = elided;
   }
   updated = boundForOpencode(updated, spillPath, limits.maxChars);
@@ -600,7 +600,31 @@ function spill(text, toolName, stateDir) {
   } catch (e) { return null; }
 }
 
-function compress(text, limits, spillPath) {
+const HUNK_RE = /^@@+ -\d/;
+const isGitPatch = (command, text) =>
+  (kindsFor(command) || new Set()).has('git-diff') && /^diff --(?:git|cc|combined) /m.test(text);
+
+// The files whose lines a cut patch lost, since a hidden one would read as
+// untouched: git's `diff --git` line or, after the diff filter, the path line it
+// leaves in its place (`a.js`, `a.js -> b.js`, `a.js (new)`). Lines inside a hunk
+// are content. Past maxChars the rest are counted, not listed.
+function patchFiles(lines, from, to, maxChars, filtered) {
+  const files = [];
+  let hunk = false;
+  for (let i = 0; i < to; i++) {
+    const l = lines[i];
+    hunk = HUNK_RE.test(l) || (hunk && /^(?:[ +\-\\]|$)/.test(l));
+    if (hunk || i < from) continue;
+    if (/^diff --(?:git|cc|combined) /.test(l) || (filtered && !/^(?:index |---|\+\+\+|\s|$)/.test(l) &&
+        (/^@@+ -\d|^Binary files .* differ$|^GIT binary patch$/.test(lines[i + 1] || '') ||
+         / \((?:new|deleted|mode \d+ -> \d+)\)$|\S -> \S/.test(l)))) files.push(l);
+  }
+  let size = 0;
+  const shown = files.filter(l => (size += l.length + 1) <= maxChars);
+  return shown.length < files.length ? shown.concat(`[+${files.length - shown.length} more files]`) : shown;
+}
+
+function compress(text, limits, spillPath, patch) {
   const { maxChars, headLines, tailLines } = limits;
   const lines = text.split('\n');
   const recover = spillPath ? ' Full output: ' + spillPath + ' (grep it, do not re-run)' : '';
@@ -626,12 +650,15 @@ function compress(text, limits, spillPath) {
     if (candidate) salvaged.push(candidate);
   }
 
+  const files = patchFiles(lines, headLines, lines.length - tailLines, Math.floor(maxChars / 4),
+    patch);
   const marker = '... [chisle: elided ' + middle.length.toLocaleString('en-US') +
     ' lines, kept first ' + headLines + ', last ' + tailLines +
+    (files.length ? ', and the file line(s) of the cut patch below' : '') +
     (salvaged.length ? ', and ' + salvaged.length + ' error-like line(s) below' : '') +
     '.' + recover + '] ...';
 
-  const out = head.concat([marker], salvaged, tail).join('\n');
+  const out = head.concat([marker], files, salvaged, tail).join('\n');
   return out.length < text.length ? out : null;
 }
 
@@ -676,7 +703,7 @@ function transform(text, limits, toolName, stateDir, command) {
   const filtered = t.length < text.length;
   if (t.length > SCRUB_MIN && process.env.CHISLE_COMPRESS_SCRUB !== '0') t = scrub(t);
   if (t.length > limits.maxChars) {
-    const elided = compress(t, limits, toolName ? spill(text, toolName, stateDir) : null);
+    const elided = compress(t, limits, toolName ? spill(text, toolName, stateDir) : null, isGitPatch(command, text));
     if (elided != null) t = elided;
   }
   return text.length - t.length >= MIN_WIN || (filtered && t.length < text.length) ? t : null;
