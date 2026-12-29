@@ -66,6 +66,33 @@ function compressResult(result, toolName) {
   return saved;
 }
 
+// Where each `result.content[].text` string sits in a raw JSON-RPC line:
+// [message index, block index, start, end], in line order.
+function textSpans(line) {
+  const spans = [];
+  const stack = []; // open containers: { i } for an array, { key, inValue } for an object
+  for (const m of line.matchAll(/"[^"\\]*(?:\\.[^"\\]*)*"|[{}[\]:,]/g)) {
+    const t = m[0];
+    const top = stack[stack.length - 1];
+    if (t === '{') stack.push({ key: null, inValue: false });
+    else if (t === '[') stack.push({ i: 0 });
+    else if (t === '}' || t === ']') stack.pop();
+    else if (!top) continue;
+    else if (t === ':') top.inValue = true;
+    else if (t === ',') { if ('i' in top) top.i += 1; else top.inValue = false; }
+    else if ('i' in top) continue;
+    else if (!top.inValue) top.key = JSON.parse(t);
+    else if (top.key === 'text') {
+      const at = stack.map(s => ('i' in s ? s.i : s.key));
+      if (typeof at[0] !== 'number') at.unshift(0);
+      if (at.length === 5 && at[1] === 'result' && at[2] === 'content' && typeof at[3] === 'number') {
+        spans.push([at[0], at[3], m.index, m.index + t.length]);
+      }
+    }
+  }
+  return spans;
+}
+
 // One server→host line. Returns the line to forward (original when untouched).
 function rewriteLine(line, pending) {
   if (!pending.size || line.indexOf('"result"') === -1) return line;
@@ -83,8 +110,19 @@ function rewriteLine(line, pending) {
     saved += compressResult(m.result, tool);
   }
   if (!saved) return line;
+  // Splice the shorter texts into the line instead of serialising the parsed
+  // message: JSON.parse rounds integers past 2^53, so ids in structuredContent
+  // and _meta would reach the host changed.
+  let out = '';
+  let last = 0;
+  for (const [mi, bi, start, end] of textSpans(line)) {
+    const text = msgs[mi].result.content[bi].text;
+    if (text === JSON.parse(line.slice(start, end))) continue;
+    out += line.slice(last, start) + JSON.stringify(text);
+    last = end;
+  }
   core.recordSavings(saved, stateDir());
-  return JSON.stringify(msg);
+  return out + line.slice(last);
 }
 
 // One host→server line: remember which request ids are tool calls.
