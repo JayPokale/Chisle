@@ -70,6 +70,13 @@ function classify(segment) {
   }
 
   const kinds = new Set();
+  // `git show REV:PATH` prints a file, which is not ours to reformat. Quotes are
+  // blanked by now, so a quoted argument may be one too.
+  if (prog === 'git' && sub === 'show') {
+    const args = words.slice(words.indexOf('show') + 1);
+    const end = args.indexOf('--');
+    if (args.slice(0, end < 0 ? args.length : end).some(a => !a.startsWith('-') && /:|""/.test(a))) return null;
+  }
   if (prog === 'git') {
     const fmt = /--(?:format|pretty|oneline)\b|--graph\b/.test(s);
     if (sub === 'status' && !flags.has('s') && !flags.has('--short') && !flags.has('--porcelain')) kinds.add('git-status');
