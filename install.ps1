@@ -13,10 +13,9 @@ if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
   exit 1
 }
 
-$scriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
-$local = Join-Path $scriptDir 'bin/install.js'
-if ($scriptDir -and (Test-Path $local)) {
-  & node $local @args
+# Empty when piped to iex: there is no script file, so no clone to look in.
+if ($PSScriptRoot -and (Test-Path -LiteralPath "$PSScriptRoot/bin/install.js")) {
+  & node "$PSScriptRoot/bin/install.js" @args
   exit $LASTEXITCODE
 }
 
@@ -25,5 +24,9 @@ if (-not (Get-Command npx -ErrorAction SilentlyContinue)) {
   exit 1
 }
 
-& npx -y "github:$Repo" -- @args
-exit $LASTEXITCODE
+# npm's npx.ps1 evaluates this line again in its own scope, where @args is empty:
+# --dry-run would be dropped and a full install would run.
+$forward = $args
+& npx -y "github:$Repo" -- @forward
+# Under iex, exit would close the user's window.
+if ($PSScriptRoot) { exit $LASTEXITCODE }
