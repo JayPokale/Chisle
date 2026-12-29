@@ -120,6 +120,15 @@ test('never compresses read, edit, or write, even when env-allowlisted', async (
   }
 });
 
+test('MCP file readers pass through; other MCP tools compress', async () => {
+  process.env.CHISLE_DEFAULT_MODE = 'on';
+  const h = makeHarness();
+  await start(h);
+  const run = (name) => h.handlers.get('tool_result')(toolEvent(name, bigOutput()), h.ctx);
+  assert.equal(await run('mcp__filesystem__read_file'), undefined);
+  assert.match((await run('mcp__db__list_rows')).content[0].text, /\[chisle: elided/);
+});
+
 test('preserves non-text blocks and compresses explicitly allowlisted extension tools', async () => {
   process.env.CHISLE_DEFAULT_MODE = 'on';
   const h = makeHarness({

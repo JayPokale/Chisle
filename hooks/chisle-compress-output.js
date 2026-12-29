@@ -74,7 +74,8 @@ const { filterCommand } = require('./chisle-command-filters');
 const THRESHOLDS = { maxChars: 8000, headLines: 60, tailLines: 40 };
 
 // Tools whose output is safe to elide. Read/Edit/Write are absent on purpose:
-// their output feeds exact-match edits. mcp__* are read-only info tools.
+// their output feeds exact-match edits. mcp__* tools are checked by name, see
+// mcpToolCompressible.
 // PowerShell is Claude Code's shell tool on Windows; its result has Bash's
 // shape ({ stdout, stderr, interrupted, ... }).
 const SAFE_TOOLS = ['Bash', 'PowerShell', 'Agent', 'WebFetch', 'WebSearch', 'Grep', 'Glob'];
@@ -144,13 +145,22 @@ function salvageLine(line) {
   return (start > 0 ? '…' : '') + safeSlice(line, start, end) + (end < line.length ? '…' : '');
 }
 
+// MCP tools that return or change files (read_file, get_file_contents), under
+// whatever server name: the same exact-match problem as Read. Not compressed by
+// default; CHISLE_COMPRESS_TOOLS can still name one.
+const MCP_FILE_RE = /(?<!pro)file|(?<!cr)edit|(?<!dis)patch|write|replace|insert|(?:^|__)(?:read|view)(?:_(?:text|lines|range|cell|notebook))?$/i;
+function mcpToolCompressible(name) {
+  const tool = (name.match(/^mcp__.+?__(.+)$/) || [])[1];
+  return !!tool && !MCP_FILE_RE.test(tool);
+}
+
 function toolAllowed(name) {
   if (!name || typeof name !== 'string') return false;
   if (NEVER_COMPRESS.includes(name.toLowerCase())) return false;
   const list = process.env.CHISLE_COMPRESS_TOOLS
     ? process.env.CHISLE_COMPRESS_TOOLS.split(',').map(s => s.trim()).filter(Boolean)
     : SAFE_TOOLS;
-  return list.includes(name) || (!process.env.CHISLE_COMPRESS_TOOLS && name.startsWith('mcp__'));
+  return list.includes(name) || (!process.env.CHISLE_COMPRESS_TOOLS && mcpToolCompressible(name));
 }
 
 // Same override semantics as toolAllowed, against Copilot's tool-name scheme.
@@ -796,6 +806,7 @@ function main() {
 if (require.main === module) main();
 
 module.exports = {
+  mcpToolCompressible,
   extractText, rebuildResponse, scrub, compress, transform, limitsFor, toolAllowed, processPayload, commandOf,
   duplicateMarker, THRESHOLDS, SAFE_TOOLS, NEVER_COMPRESS,
   // Copilot-specific additions (see PR description for rationale):
