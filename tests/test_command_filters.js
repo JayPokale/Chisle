@@ -128,6 +128,18 @@ test('node --test TAP: skipped and todo tests keep their line, not their block',
   assert.ok(!out.includes('duration_ms: 0.1') && !out.includes('duration_ms: 0.2') && !/^ok 2 /m.test(out));
 });
 
+test('node --test TAP: a passing block that never closes hides nothing after it', () => {
+  const failure = "not ok 2 - b\n  ---\n  error: 'boom'\n  ...\n1..2";
+  const cut = filterCommand('node --test --test-reporter=tap', `TAP version 13\nok 1 - a\n  ---\n  duration_ms: 1\n${failure}`);
+  assert.ok(cut.includes(failure), cut);
+  const crash = 'FATAL ERROR: Reached heap limit Allocation failed';
+  assert.ok(filterCommand('node --test --test-reporter=tap', `TAP version 13\nok 1 - a\n  ---\n  duration_ms: 1\n${crash}`).includes(crash));
+  assert.ok(filterCommand('node --test --test-reporter=tap', `TAP version 13\nok 1 - a\n  ---\n  duration_ms: 1\n${crash}\n  ...\nok 2 - b\n`).includes(crash));
+  // A nested `...` belongs to the inner test, not to the block above it.
+  const nested = 'ok 1 - a\n  ---\n  duration_ms: 1\n    not ok 1 - inner\n      ---\n      error: x\n      ...\n1..1';
+  assert.ok(filterCommand('node --test --test-reporter=tap', nested).includes('not ok 1 - inner'));
+});
+
 test('node --test spec: todo tests keep their line', () => {
   const text = `✔ ok one (0.26ms)
 ﹣ skipped one (0.03ms) # needs network
