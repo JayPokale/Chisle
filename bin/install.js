@@ -258,7 +258,14 @@ function installedFor(id, opts) {
         return fs.existsSync(path.join(copilotDir(), 'hooks', 'chisle.json'));
       default: {
         const prov = PROVIDERS.find(x => x.id === id);
-        return !!(prov && prov.rule && fs.existsSync(path.join(process.cwd(), prov.rule)));
+        if (!prov || !prov.rule) return false;
+        const rule = path.join(process.cwd(), prov.rule);
+        if (!fs.existsSync(rule)) return false;
+        if (/chisle/.test(prov.rule)) return true;
+        // copilot-instructions.md is also where a project keeps its own rules, so
+        // it is ours only when it starts with Chisle's heading and has no other.
+        const text = fs.readFileSync(rule, 'utf8');
+        return /^# Chisle\r?\n/.test(text) && text.match(/^# /gm).length === 1;
       }
     }
   } catch (e) { return false; }
@@ -482,12 +489,17 @@ function pruneSkills(dstRoot) {
 // Fenced AGENTS.md append/refresh for Codex-style targets. Appends after
 // existing content (never prepends, never clobbers), refreshes one fenced
 // block in place under --force. Returns 'installed', 'refreshed', 'skipped'.
+//
+// The user's file is read and written as latin1, which maps every byte to itself:
+// decoding a file in another encoding as UTF-8 would destroy its characters.
 function writeFencedRuleset(target, opts, note) {
-  var raw = fs.readFileSync(path.join(REPO_ROOT, 'AGENTS.md'), 'utf8');
+  var raw = fs.readFileSync(path.join(REPO_ROOT, 'AGENTS.md'), 'latin1');
   var block = FENCE_BEGIN + '\n' + raw.trimEnd() + '\n' + FENCE_END + '\n';
   fs.mkdirSync(path.dirname(target), { recursive: true });
   var existing = '';
-  try { existing = fs.readFileSync(target, 'utf8'); } catch (_) {}
+  // Only a missing file counts as empty. Anything else we cannot read would be
+  // overwritten with our block alone, so let the caller report the failure.
+  try { existing = fs.readFileSync(target, 'latin1'); } catch (e) { if (e.code !== 'ENOENT') throw e; }
   if (existing.indexOf(FENCE_BEGIN) !== -1) {
     if (!opts.force) {
       note('  ' + target + ' already contains chisle ruleset (--force to refresh)');
@@ -504,21 +516,40 @@ function writeFencedRuleset(target, opts, note) {
       note('  remove the stray marker by hand, then re-run');
       return 'skipped';
     }
-    var tail = existing.slice(e + FENCE_END.length);
-    if (tail.charAt(0) === '\n') tail = tail.slice(1);
-    fs.writeFileSync(target, existing.slice(0, b) + block + tail, { mode: 0o644 });
+    var tail = existing.slice(e + FENCE_END.length).replace(/^\r?\n/, '');
+    fs.writeFileSync(target, existing.slice(0, b) + block + tail, { encoding: 'latin1', mode: 0o644 });
     process.stdout.write('  refreshed ruleset in ' + target + '\n');
     return 'refreshed';
   }
-  var sep = '';
-  if (existing) {
-    if (existing.slice(-2) === '\n\n') sep = '';
-    else if (existing.slice(-1) === '\n') sep = '\n';
-    else sep = '\n\n';
-  }
-  fs.writeFileSync(target, existing + sep + block, { mode: 0o644 });
+  // Always one newline, so that uninstalling knows how much to take back.
+  fs.writeFileSync(target, existing + (existing && '\n') + block, { encoding: 'latin1', mode: 0o644 });
   process.stdout.write('  installed: ' + target + '\n');
   return 'installed';
+}
+
+// Uninstall: takes our block out of a fenced target and leaves every other byte
+// of the user's file alone. Returns 1 if it was there, else 0.
+function removeFencedRuleset(target, opts, note) {
+  let txt;
+  try { txt = fs.readFileSync(target, 'latin1'); } catch (e) {
+    if (e.code !== 'ENOENT') note('  cannot read ' + target + ' (' + e.code + '); leaving it alone');
+    return 0;
+  }
+  const b = txt.indexOf(FENCE_BEGIN);
+  if (b === -1) return 0;
+  const e = txt.indexOf(FENCE_END, b);
+  if (e === -1) {
+    note('  ' + target + ' has a chisle-begin marker with no chisle-end; leaving it alone');
+    return 0;
+  }
+  const tail = txt.slice(e + FENCE_END.length).replace(/^\r?\n/, '');
+  // The newline above the block was ours too. With text below, it stays as the
+  // break between the two parts.
+  const newline = txt.startsWith('\r\n', b + FENCE_BEGIN.length) ? /\r\n$/ : /\n$/;
+  const head = tail ? txt.slice(0, b) : txt.slice(0, b).replace(newline, '');
+  if (!opts.dryRun) fs.writeFileSync(target, head + tail, { encoding: 'latin1', mode: 0o644 });
+  note('  removed chisle block from ' + target);
+  return 1;
 }
 
 // ── Codex (fenced ruleset in ~/.codex/AGENTS.md) ────────────────────────────
@@ -871,34 +902,13 @@ function uninstall(ctx) {
   }
 
   if (wants('codex')) {
-    const codexMd = path.join(homeDir(), '.codex', 'AGENTS.md');
-    if (fs.existsSync(codexMd)) {
-      const txt = fs.readFileSync(codexMd, 'utf8');
-      if (txt.includes(FENCE_BEGIN)) {
-        const stripped = txt.replace(new RegExp(`\\n?${FENCE_BEGIN}[\\s\\S]*?${FENCE_END}\\n?`), '\n').replace(/\n{3,}/g, '\n\n');
-        if (!opts.dryRun) fs.writeFileSync(codexMd, stripped, { mode: 0o644 });
-        note(`  removed chisle block from ${codexMd}`); touched++;
-      }
-    }
+    touched += removeFencedRuleset(path.join(homeDir(), '.codex', 'AGENTS.md'), opts, note);
   }
 
   if (wants('opencode')) {
     const ocRoot = opencodeDir();
     const ocState = opencodeStateDir();
-    const ocMd = path.join(ocRoot, 'AGENTS.md');
-    if (fs.existsSync(ocMd)) {
-      const txt = fs.readFileSync(ocMd, 'utf8');
-      const b = txt.indexOf(FENCE_BEGIN);
-      const e = b === -1 ? -1 : txt.indexOf(FENCE_END, b);
-      if (b !== -1 && e === -1) {
-        note('  ' + ocMd + ' has a chisle-begin marker with no chisle-end; leaving it alone');
-      } else if (b !== -1) {
-        const tail = txt.slice(e + FENCE_END.length).replace(/^\n/, '');
-        const stripped = (txt.slice(0, b) + tail).replace(/\n{3,}/g, '\n\n');
-        if (!opts.dryRun) fs.writeFileSync(ocMd, stripped, { mode: 0o644 });
-        note('  removed chisle block from ' + ocMd); touched++;
-      }
-    }
+    touched += removeFencedRuleset(path.join(ocRoot, 'AGENTS.md'), opts, note);
     const ocSkills = path.join(ocRoot, 'skills');
     const ocGone = opts.dryRun ? ownedSkillNames().filter(function (nm) { return fs.existsSync(path.join(ocSkills, nm)); }).length : pruneSkills(ocSkills);
     if (ocGone > 0) { note('  removed ' + ocGone + ' chisle skill dir(s) from ' + ocSkills); touched++; }
@@ -922,18 +932,7 @@ function uninstall(ctx) {
 
   if (wants('copilot-cli')) {
     const cpRoot = copilotDir();
-    const cpMd = path.join(cpRoot, 'copilot-instructions.md');
-    if (fs.existsSync(cpMd)) {
-      const txt = fs.readFileSync(cpMd, 'utf8');
-      const b = txt.indexOf(FENCE_BEGIN);
-      const e = b === -1 ? -1 : txt.indexOf(FENCE_END, b);
-      if (b !== -1 && e !== -1) {
-        const tail = txt.slice(e + FENCE_END.length).replace(/^\n/, '');
-        const stripped = (txt.slice(0, b) + tail).replace(/\n{3,}/g, '\n\n').replace(/\n{2,}$/, '\n');
-        if (!opts.dryRun) fs.writeFileSync(cpMd, stripped, { mode: 0o644 });
-        note('  removed chisle block from ' + cpMd); touched++;
-      }
-    }
+    touched += removeFencedRuleset(path.join(cpRoot, 'copilot-instructions.md'), opts, note);
     for (const rel of [path.join('hooks', 'chisle.json'), 'chisle-hooks', 'chisle-spill', 'chisle-dedup',
                        '.chisle-compress-stats.json']) {
       const p = path.join(cpRoot, rel);

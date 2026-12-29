@@ -758,6 +758,87 @@ test('a fence missing its end marker is left alone, not truncated', () => {
 
   fs.rmSync(home, { recursive: true, force: true });
 });
+test('uninstall leaves the rest of an instructions file byte-identical', () => {
+  const home = mkHome();
+  const env = { CHISLE_HOME: home, OPENCODE_CONFIG_DIR: '', XDG_CONFIG_HOME: '', COPILOT_HOME: '' };
+  // Blank-line runs inside a code block are the user's.
+  const mine = '# Mine\n\n```\na\n\n\n\nb\n```\n';
+  for (const [id, rel] of [['codex', ['.codex', 'AGENTS.md']], ['opencode', ['.config', 'opencode', 'AGENTS.md']],
+    ['copilot-cli', ['.copilot', 'copilot-instructions.md']]]) {
+    const md = path.join(home, ...rel);
+    fs.mkdirSync(path.dirname(md), { recursive: true });
+    fs.writeFileSync(md, mine);
+    runCLI(['--only', id], { env });
+    assert.match(fs.readFileSync(md, 'utf8'), /chisle-begin/, id);
+    runCLI(['--uninstall', '--only', id], { env });
+    assert.equal(fs.readFileSync(md, 'utf8'), mine, id);
+
+    // An unclosed block has no known end: say so, and change nothing.
+    const open = mine + '\n<!-- chisle-begin -->\nrules\n\n\n\nmore of mine\n';
+    fs.writeFileSync(md, open);
+    const r = runCLI(['--uninstall', '--only', id], { env });
+    assert.equal(fs.readFileSync(md, 'utf8'), open, id);
+    assert.match(r.out, /no chisle-end; leaving it alone/, id);
+    assert.doesNotMatch(r.out, /removed chisle block/, id);
+  }
+
+  // Other line endings and encodings; one agent is enough, the code is shared.
+  const md = path.join(home, '.codex', 'AGENTS.md');
+  for (const bytes of ['# Mine', '# Mine\n\n', '# Mine\n\n\n', '# Mine\r\n', '# Mine\r', '\n'].map(s => Buffer.from(s)).concat(
+    Buffer.from('# R\xe8gles: caf\xe9\r\n', 'latin1'), Buffer.from('\ufeff# Mine: \u20ac\r\n', 'utf16le'))) {
+    fs.writeFileSync(md, bytes);
+    runCLI(['--only', 'codex'], { env });
+    runCLI(['--only', 'codex', '--force'], { env });
+    runCLI(['--uninstall', '--only', 'codex'], { env });
+    assert.deepEqual(fs.readFileSync(md), bytes, JSON.stringify(bytes.toString('latin1')));
+  }
+  // An editor that converts the installed file to CRLF.
+  fs.writeFileSync(md, '# Mine\n');
+  runCLI(['--only', 'codex'], { env });
+  fs.writeFileSync(md, fs.readFileSync(md, 'utf8').replace(/\n/g, '\r\n'));
+  runCLI(['--uninstall', '--only', 'codex'], { env });
+  assert.equal(fs.readFileSync(md, 'utf8'), '# Mine\r\n');
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+test("--update leaves a project's own copilot-instructions.md alone", () => {
+  const proj = fs.mkdtempSync(path.join(os.tmpdir(), 'chisle-proj-'));
+  const md = path.join(proj, '.github', 'copilot-instructions.md');
+  fs.mkdirSync(path.dirname(md));
+  for (const own of ['# Team rules\n', '# Team rules\n\n# Chisle\n\nrules\n', 'Team rules\n\n# Chisle\n\nrules\n', '# Chisle\n\nrules\n\n# Team rules\n']) {
+    fs.writeFileSync(md, own);
+    runCLI(['--only', 'copilot', '--update'], { cwd: proj });
+    assert.equal(fs.readFileSync(md, 'utf8'), own);
+  }
+  fs.writeFileSync(md, '# Chisle\n\nstale copy\n');
+  runCLI(['--only', 'copilot', '--update'], { cwd: proj });
+  assert.doesNotMatch(fs.readFileSync(md, 'utf8'), /stale copy/);
+  fs.rmSync(proj, { recursive: true, force: true });
+});
+
+test('uninstall carries on past an instructions file it cannot read', () => {
+  const home = mkHome();
+  const env = { CHISLE_HOME: home, COPILOT_HOME: '' };
+  fs.mkdirSync(path.join(home, '.codex', 'AGENTS.md'), { recursive: true });
+  runCLI(['--only', 'copilot-cli'], { env });
+  const r = runCLI(['--uninstall', '--only', 'codex', '--only', 'copilot-cli'], { env });
+  assert.match(r.out, /cannot read .*AGENTS\.md/);
+  assert.ok(!fs.existsSync(path.join(home, '.copilot', 'hooks', 'chisle.json')));
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
+test('install refuses to replace an instructions file it cannot read', { skip: process.platform === 'win32' || process.getuid() === 0 }, () => {
+  const home = mkHome();
+  const md = path.join(home, '.codex', 'AGENTS.md');
+  fs.mkdirSync(path.dirname(md), { recursive: true });
+  fs.writeFileSync(md, '# Mine\n', { mode: 0o200 });
+  const r = runCLI(['--only', 'codex'], { env: { CHISLE_HOME: home } });
+  fs.chmodSync(md, 0o600);
+  assert.equal(fs.readFileSync(md, 'utf8'), '# Mine\n');
+  assert.match(r.out, /failed:\s+codex/);
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
 test('codex fenced install still works via shared helper (refactor guard)', () => {
   const home = mkHome();
   const env = { CHISLE_HOME: home };
