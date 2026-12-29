@@ -24,6 +24,40 @@ function runCLI(args, { cwd, env } = {}) {
   }
 }
 
+// The shim outside a clone, with npm's own npx.ps1 in front of a stub npx-cli.js
+// that prints its arguments.
+for (const shell of ['powershell', 'pwsh']) {
+  const npxPs1 = path.join(path.dirname(process.execPath), 'npx.ps1');
+  const skip = process.platform !== 'win32' ? 'Windows only' : !fs.existsSync(npxPs1) ? 'no npx.ps1 beside node' : false;
+  test(`install.ps1 under ${shell}: runs from iex and forwards its flags`, { skip }, (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'chisle-ps1-'));
+    try {
+      const bin = path.join(dir, 'node_modules', 'npm', 'bin');
+      fs.mkdirSync(bin, { recursive: true });
+      fs.copyFileSync(npxPs1, path.join(dir, 'npx.ps1'));
+      fs.writeFileSync(path.join(bin, 'npm-prefix.js'), `console.log(${JSON.stringify(dir)})`);
+      fs.writeFileSync(path.join(bin, 'npx-cli.js'), 'console.log("ARGS " + process.argv.slice(2).join(" "))');
+      const shim = path.join(dir, 'install.ps1');
+      fs.copyFileSync(path.join(__dirname, '..', 'install.ps1'), shim);
+      const env = { ...process.env };
+      for (const k of Object.keys(env)) if (k.toLowerCase() === 'path') delete env[k];
+      env.PATH = dir + path.delimiter + process.env.PATH;
+      const run = (...args) => {
+        const r = require('child_process').spawnSync(shell, ['-NoProfile', '-ExecutionPolicy', 'Bypass', ...args], { encoding: 'utf8', env, timeout: 60000 });
+        if (r.error && r.error.code === 'ENOENT') return null;
+        return r.stdout + r.stderr;
+      };
+      const piped = run('-Command', `Get-Content -Raw -Encoding UTF8 '${shim}' | iex; 'still open'`);
+      if (piped === null) return t.skip(`${shell} not installed`);
+      assert.match(piped, /ARGS -y github:JayPokale\/Chisle/);
+      assert.match(piped, /still open/);
+      assert.match(run('-File', shim, '--dry-run', '--only', 'claude'), /ARGS .*--dry-run --only claude/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}
+
 test('--help lists all agents', () => {
   const { out } = runCLI(['--help']);
   for (const id of ['claude', 'pi', 'gemini', 'codex', 'cursor', 'windsurf', 'cline', 'kiro', 'copilot', 'antigravity']) {
