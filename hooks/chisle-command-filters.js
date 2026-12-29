@@ -157,10 +157,22 @@ const DROP = [
 
 // `go test -v`: a test's log lines sit between its `=== RUN`/`CONT` line and
 // the next marker. Passing tests go whole (header and logs), so no log line
-// is left orphaned beside a failure; failing and skipped tests keep theirs.
+// is left orphaned beside a failure. A name goes only when every run of it
+// reported PASS: failing and skipped tests keep their lines, and so does one
+// that never reported (log.Fatal, os.Exit, a timeout), whose last lines are the
+// crash and the package's FAIL.
 function goVerbose(lines) {
   if (!lines.some(l => /^=== RUN\s/.test(l))) return lines;
-  const keep = new Set(lines.map(l => l.match(/^\s*--- (?:FAIL|SKIP): (\S+)/)).filter(Boolean).map(m => m[1]));
+  const open = new Map(); // name → runs that have not reported PASS
+  for (const l of lines) {
+    const m = l.match(/^(?:=== (\w+)\s+|\s*--- (PASS|FAIL|SKIP): )(\S+)/);
+    if (!m) continue;
+    const n = open.get(m[3]);
+    // A name first seen at CONT or NAME had its RUN line cut off (`| tail`).
+    if (m[1] === 'RUN' || (m[1] && n === undefined)) open.set(m[3], (n || 0) + 1);
+    else if (m[2]) open.set(m[3], m[2] === 'PASS' ? Math.max(0, (n || 0) - 1) : Infinity);
+  }
+  const keep = new Set([...open.keys()].filter(name => open.get(name) > 0));
   const out = [];
   let cur = null;
   for (const l of lines) {

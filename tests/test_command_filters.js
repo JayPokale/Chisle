@@ -286,6 +286,31 @@ FAIL`;
 FAIL`);
 });
 
+test('go test -v: a test that never reports keeps its output and the FAIL line', () => {
+  const crash = `=== RUN   TestLoad
+2026/01/02 10:00:00 cannot open config: no such file
+FAIL\texample.com/app\t0.012s`;
+  const text = `=== RUN   TestA
+    a_test.go:5: noise
+--- PASS: TestA (0.00s)
+${crash}
+=== RUN   TestB
+--- PASS: TestB (0.00s)
+ok  \texample.com/lib\t0.010s
+FAIL`;
+  assert.equal(filterCommand('go test -v ./...', text), `${crash}\nok  \texample.com/lib\t0.010s\nFAIL`);
+  // `| tail` can cut off a RUN line: of a failure, a crash or an earlier pass with the same name.
+  const pass = '=== RUN   TestY\n--- PASS: TestY (0.00s)\n';
+  const failed = '=== NAME  TestX\n    x_test.go:5: got 1 want 2\n--- FAIL: TestX (0.01s)\n';
+  assert.equal(filterCommand('go test -v ./...', `${failed}${pass}FAIL`), `${failed}FAIL`);
+  const crashed = '=== CONT  TestX\n2026/01/02 cannot open config\n';
+  assert.equal(filterCommand('go test -v ./...', `${pass}${crashed}FAIL\texample.com/app\t0.01s`), `${crashed}FAIL\texample.com/app\t0.01s`);
+  assert.equal(filterCommand('go test -v ./...', `--- PASS: TestLoad (0.00s)\n${crash}\nFAIL`), `${crash}\nFAIL`);
+  // The same name passing in another package does not vouch for this run.
+  const twice = `=== RUN   TestLoad\n--- PASS: TestLoad (0.00s)\nok  \texample.com/lib\t0.010s\n${crash}\nFAIL`;
+  assert.ok(filterCommand('go test -v ./...', twice).includes(crash));
+});
+
 test('cargo test: banners, passes and the repeated failure list dropped, zero counts trimmed', () => {
   const text = `    Finished \`test\` profile [unoptimized + debuginfo] target(s) in 0.01s
      Running unittests src/lib.rs (target/debug/deps/rt-a01b)
