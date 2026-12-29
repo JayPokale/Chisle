@@ -113,6 +113,30 @@ test('pytest: passing dot lines dropped, the failing file line and failure kept'
   assert.ok(out.includes('1 failed, 39 passed'));
 });
 
+test('pytest: files with skipped or xfailed tests keep their line', () => {
+  const text = `tests/test_a.py .sx                                                      [ 50%]
+tests/test_b.py ..                                                       [ 83%]
+tests/test_c.py s                                                        [100%]
+
+================== 3 passed, 2 skipped, 1 xfailed in 0.02s ===================`;
+  assert.equal(filterCommand('pytest', text), text.replace(/^tests\/test_b.*\n/m, ''));
+});
+
+test('pytest: a file whose dots wrap keeps the line that names it', () => {
+  const text = `tests/test_a.py .s                                                       [  2%]
+tests/test_b.py ........................................................ [ 58%]
+...............s.......................                                  [ 98%]
+tests/test_c.py ..                                                       [100%]
+
+======================== 95 passed, 2 skipped in 0.04s =========================`;
+  assert.equal(filterCommand('pytest', text), text.replace(/^tests\/test_c.*\n/m, ''));
+  // `-x` stops mid-line, before pytest prints the percentage.
+  const early = `tests/test_a.py ..                                                       [  2%]
+tests/test_b.py ........................................................ [ 58%]
+........s....F`;
+  assert.equal(filterCommand('pytest -x', early), early.replace(/^.*\n/, ''));
+});
+
 test('node --test TAP: passing blocks dropped, failing block kept whole', () => {
   const out = filterCommand('node --test --test-reporter=tap', TAP);
   assert.ok(!/^ok 1/m.test(out) && !out.includes('duration_ms: 0.4'));
@@ -141,6 +165,20 @@ test('node --test spec: todo tests keep their line', () => {
 ✔ plain todo (0.29ms) # TODO
 ℹ skipped 1
 ℹ todo 2`);
+});
+
+test('vitest: files with skipped or todo tests keep their line', () => {
+  const text = ` ↓ c.test.mjs (1 test | 1 skipped)
+ ✓ b.test.mjs (2 tests) 2ms
+ ✓ a.test.mjs (4 tests | 1 skipped | 1 todo) 1ms
+ ✓ d.test.mjs (2 tests | 1 todo) 1ms
+
+ Test Files  3 passed | 1 skipped (4)`;
+  assert.equal(filterCommand('npx vitest run', text), ` ↓ c.test.mjs (1 test | 1 skipped)
+ ✓ a.test.mjs (4 tests | 1 skipped | 1 todo) 1ms
+ ✓ d.test.mjs (2 tests | 1 todo) 1ms
+
+ Test Files  3 passed | 1 skipped (4)`);
 });
 
 test('spec reporters: ticks dropped, crosses kept', () => {

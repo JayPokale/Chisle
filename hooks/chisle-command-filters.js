@@ -148,8 +148,9 @@ const DROP = [
   ['progress', /^[0-9a-f]{12}: (?:Pulling fs layer|Waiting|Verifying Checksum|Download complete|Pull complete|Already exists|Downloading|Extracting)|^#\d+ (?:sha256:[0-9a-f]+ [\d.]+[kMG]?B \/|transferring |extracting sha256:)/],
   // passing tests: pytest dots/-v, jest/vitest/mocha/node spec ticks, cargo, go.
   // A node spec todo also gets a tick (`✔ name (1ms) # TODO` or `# <reason>`):
-  // kept, like TAP's `ok N - name # TODO`.
-  ['test', /^\S+\.py\s+[.sx]+\s*\[\s*\d+%\]$|^\S+::\S.*\sPASSED(?:\s+\[\s*\d+%\])?$|^\s*[✓✔√]\s(?!.*ms\) # )|^\s*PASS\s+\S|^\s*▶\s|^test \S+ \.\.\. ok$|^\s*--- PASS: |^\s*# Subtest: /],
+  // kept, like TAP's `ok N - name # TODO`. So are files with skipped tests:
+  // pytest `a.py .sx` and vitest `✓ a.test.ts (4 tests | 1 skipped) 2ms`.
+  ['test', /^\S+\.py\s+\.+\s*\[\s*\d+%\]$|^\S+::\S.*\sPASSED(?:\s+\[\s*\d+%\])?$|^\s*[✓✔√]\s(?!.*(?:ms\) # |\(\d+ tests? \| ))|^\s*PASS\s+\S|^\s*▶\s|^test \S+ \.\.\. ok$|^\s*--- PASS: |^\s*# Subtest: /],
   // cargo test scaffolding: build/run banners, per-suite headers, empty suites,
   // and the backtrace hint
   ['test', /^\s+Finished `|^\s+Running \S.* \(target[\\/]|^\s+Doc-tests \S+$|^running \d+ tests?$|^test result: ok\. 0 passed; 0 failed;|^note: run with `RUST_BACKTRACE=1`/],
@@ -443,6 +444,9 @@ function groupGrep(lines) {
   return out;
 }
 
+// pytest wraps a long file's dots onto lines with no name. The `a.py ....` line
+// above them stays, or a skip there would read as the previous file's.
+const PYTEST_WRAP = /^[.sxyuXFER-]+(?:\s*\[\s*\d+%\])?$/;
 const PIPELINE_SAFE = /(?:error|fail|warn|denied|fatal|panic|exception|traceback)/i;
 
 function filterCommand(command, text) {
@@ -458,7 +462,7 @@ function filterCommand(command, text) {
     return t.includes('\r') ? t.split('\r').filter(Boolean).pop() || '' : t;
   });
   if (kinds.has('test')) lines = goVerbose(dropTapPasses(lines));
-  lines = lines.filter(l => !DROP.some(([kind, re]) => kinds.has(kind) && re.test(l) && !(kind !== 'test' && PIPELINE_SAFE.test(l))));
+  lines = lines.filter((l, i) => (kinds.has('test') && PYTEST_WRAP.test(lines[i + 1])) || !DROP.some(([kind, re]) => kinds.has(kind) && re.test(l) && !(kind !== 'test' && PIPELINE_SAFE.test(l))));
   if (kinds.has('test')) lines = compactCargo(lines);
   if (kinds.has('git-status')) lines = shortStatus(lines);
   if (kinds.has('git-diff')) lines = compactStat(compactDiff(lines));
