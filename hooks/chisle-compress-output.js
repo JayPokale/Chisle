@@ -236,8 +236,12 @@ function compressForOpencode(toolName, text, opts) {
   if (typeof text !== 'string' || !text) return null;
   const stateDir = opts.stateDir || getOpencodeStateDir();
   const limits = limitsFor();
-  const dup = dedupCheck(toolName, text, opts.sessionId, opts.callId, stateDir, true);
-  if (dup != null && dup.length < text.length) return boundForOpencode(dup, null, limits.maxChars);
+  const out = shortenForOpencode(toolName, text, opts, stateDir, limits);
+  const dup = dedupCheck(toolName, text, opts.sessionId, opts.callId, stateDir, true, out != null);
+  return dup != null && dup.length < text.length ? boundForOpencode(dup, null, limits.maxChars) : out;
+}
+
+function shortenForOpencode(toolName, text, opts, stateDir, limits) {
   const filtered = commandFilter(opts.command, text);
   if (filtered == null && text.length <= SCRUB_MIN && text.length <= limits.maxChars) return null;
   const spillPath = text.length > limits.maxChars && toolName ? spill(text, toolName, stateDir) : null;
@@ -375,14 +379,24 @@ function scrub(text) {
 // skipped when the payload carries none.
 const DEDUP_MIN = 2048;
 
-function duplicateMarker(toolName, text, reference = 'previous') {
+function duplicateMarker(toolName, text, reference = 'previous', spillPath = null) {
   const lines = text.split('\n');
   const prior = reference === 'previous' ? 'the previous' : 'an earlier';
   const preview = lines.slice(0, 5)
     .map(l => l.length > MAX_SALVAGE_LINE ? safePrefix(l, MAX_SALVAGE_LINE - 1) + '…' : l);
   return '[chisle: output byte-identical to ' + prior + ' ' + toolName + ' result — ' +
     text.length.toLocaleString('en-US') + ' chars / ' + lines.length +
-    ' lines, unchanged. First lines:]\n' + preview.join('\n');
+    ' lines, unchanged.' + (spillPath ? ' Full output: ' + spillPath + ' (grep it, do not re-run)' : '') +
+    ' First lines:]\n' + preview.join('\n');
+}
+
+// The marker for a repeat, or null when it would point at nothing. If the model
+// saw the first copy shortened, the marker has to name the full text on disk; with
+// no spill file there is no marker.
+function repeatMarker(toolName, text, reference, stateDir, shortened) {
+  if (!shortened) return duplicateMarker(toolName, text, reference);
+  const spillPath = spill(text, toolName, stateDir);
+  return spillPath && duplicateMarker(toolName, text, reference, spillPath);
 }
 
 const DEDUP_SESSION_KEEP = 20;
@@ -498,7 +512,7 @@ function pruneDedupSessions(dir) {
 // `stateDir` defaults to getClaudeDir() so existing Claude/Pi callers keep
 // their prior storage path. Copilot passes getCopilotDir(); OpenCode passes
 // getOpencodeStateDir() and opts into per-session files for interleaved sessions.
-function dedupCheck(toolName, text, sessionId, toolUseId, stateDir, perSession) {
+function dedupCheck(toolName, text, sessionId, toolUseId, stateDir, perSession, shortened) {
   if (process.env.CHISLE_COMPRESS_DEDUP === '0') return null;
   if (!sessionId || typeof sessionId !== 'string') return null;
   if (text.length < DEDUP_MIN) return null;
@@ -531,7 +545,11 @@ function dedupCheck(toolName, text, sessionId, toolUseId, stateDir, perSession) 
     const rec = (prev && typeof prev === 'object') ? prev : { hash: prev, id: null };
     const sameCall = !!(toolUseId && rec.id && rec.id === toolUseId);
     const dup = rec.hash === hash && !sameCall;
-    state.tools[toolName] = { hash, id: toolUseId || rec.id || null };
+    // `short`: did the model see this output shortened? After a marker, that is
+    // still the copy the marker pointed at. Unknown (an older state file) is yes.
+    const short = rec.short !== false;
+    const marker = dup ? repeatMarker(toolName, text, 'previous', stateDir, short) : null;
+    state.tools[toolName] = { hash, id: toolUseId || rec.id || null, short: marker || sameCall ? short : shortened };
     if (perSession) {
       writeDedupState(p, state, stateDir || getClaudeDir());
       pruneDedupSessions(dir);
@@ -541,7 +559,7 @@ function dedupCheck(toolName, text, sessionId, toolUseId, stateDir, perSession) 
       fs.writeFileSync(tmp, JSON.stringify(state), { mode: 0o600 });
       fs.renameSync(tmp, p);
     }
-    return dup ? duplicateMarker(toolName, text) : null;
+    return marker;
   } catch (e) { return null; }
 }
 
@@ -595,6 +613,8 @@ function spill(text, toolName, stateDir) {
     let st = null;
     try { st = fs.lstatSync(file); } catch (e) { if (e.code !== 'ENOENT') return null; }
     if (st ? st.isSymbolicLink() || !st.isFile() : !safeAtomicWrite(file, text, root)) return null;
+    // A reused file is wanted again, so it must not be the next one pruned.
+    if (st) { const now = new Date(); try { fs.utimesSync(file, now, now); } catch (e) {} }
     pruneSpill(dir);
     return file;
   } catch (e) { return null; }
@@ -731,17 +751,20 @@ function processPayload(payload, mode) {
     const text = payload.toolResult.textResultForLlm;
     if (!text) return null;
     const stateDir = getCopilotDir();
-    const dup = dedupCheck(toolName, text, payload.sessionId, null, stateDir);
-    if (dup != null && dup.length < text.length) return dup;
-    return transform(text, limitsFor(), toolName, stateDir, commandOf(payload.toolArgs));
+    const out = transform(text, limitsFor(), toolName, stateDir, commandOf(payload.toolArgs));
+    const dup = dedupCheck(toolName, text, payload.sessionId, null, stateDir, false, out != null);
+    return dup != null && dup.length < text.length ? dup : out;
   }
 
   if (!toolAllowed(payload.tool_name)) return null;
   const text = extractText(payload.tool_response != null ? payload.tool_response : payload.tool_output);
   if (!text) return null;
-  const dup = dedupCheck(payload.tool_name, text, payload.session_id, payload.tool_use_id, getClaudeDir());
-  if (dup != null && dup.length < text.length) return dup;
-  return transform(text, limitsFor(), payload.tool_name, getClaudeDir(), commandOf(payload.tool_input));
+  // A subagent shares the session id but not the context.
+  const context = payload.session_id && payload.agent_id
+    ? payload.session_id + ':' + payload.agent_id : payload.session_id;
+  const out = transform(text, limitsFor(), payload.tool_name, getClaudeDir(), commandOf(payload.tool_input));
+  const dup = dedupCheck(payload.tool_name, text, context, payload.tool_use_id, getClaudeDir(), false, out != null);
+  return dup != null && dup.length < text.length ? dup : out;
 }
 
 function main() {
@@ -797,7 +820,7 @@ if (require.main === module) main();
 
 module.exports = {
   extractText, rebuildResponse, scrub, compress, transform, limitsFor, toolAllowed, processPayload, commandOf,
-  duplicateMarker, THRESHOLDS, SAFE_TOOLS, NEVER_COMPRESS,
+  duplicateMarker, repeatMarker, THRESHOLDS, SAFE_TOOLS, NEVER_COMPRESS,
   // Copilot-specific additions (see PR description for rationale):
   isCopilotPayload, copilotToolAllowed, SAFE_TOOLS_COPILOT, NEVER_COMPRESS_COPILOT,
   // OpenCode-specific additions (plugin uses tool.execute.after +
