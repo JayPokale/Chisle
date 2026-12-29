@@ -280,13 +280,21 @@ function compactDiff(lines) {
   return out;
 }
 
+// Is this line part of a patch hunk, given whether the line above was?
+function inHunk(line, above) {
+  return /^@@+ -\d/.test(line) || (above && /^(?:[ +\-\\]|$)/.test(line));
+}
+
 // --stat blocks: drop the +/- bar and the alignment padding. Only lines in
 // the run right above a ` N files changed` summary count, so a diff context
-// line that happens to read ` Total | 42` is never touched.
+// line that happens to read ` Total | 42` is never touched. Nor is one that
+// reads like the summary itself: lines inside a hunk are skipped.
 const STAT_RE = /^ (\S.*?)\s+\|\s+(\d+(?= ?[+-]*$)|Bin .*)/;
 function compactStat(lines) {
   const out = lines.slice();
+  let hunk = false;
   for (let i = 0; i < lines.length; i++) {
+    if ((hunk = inHunk(lines[i], hunk))) continue;
     const t = lines[i].match(/^ (\d+) files? changed(?:, (\d+) insertions?\(\+\))?(?:, (\d+) deletions?\(-\))?$/);
     if (!t) continue;
     out[i] = `${t[1]} file${t[1] === '1' ? '' : 's'}${t[2] ? ` +${t[2]}` : ''}${t[3] ? ` -${t[3]}` : ''}`;
@@ -452,8 +460,11 @@ function filterCommand(command, text) {
   const segs = segmentsOf(command).map(s => s.trim() && classify(s.trim())).filter(Boolean);
   const has = (flag) => segs.some(c => c.flags.has(flag));
 
-  // Progress bars redraw with \r; only the last frame was ever visible.
+  // Progress bars redraw with \r; only the last frame was ever visible. In a
+  // patch hunk a \r is content: a line-ending change.
+  let hunk = false;
   let lines = text.replace(ANSI_RE, '').split('\n').map(l => {
+    if ((hunk = inHunk(l, hunk))) return l;
     const t = l.replace(/\r$/, '');
     return t.includes('\r') ? t.split('\r').filter(Boolean).pop() || '' : t;
   });
@@ -472,4 +483,4 @@ function filterCommand(command, text) {
   return out.length < text.replace(/^\n+|\n+$/g, '').length ? out : null;
 }
 
-module.exports = { filterCommand, kindsFor, wrappable };
+module.exports = { filterCommand, inHunk, kindsFor, wrappable };

@@ -65,6 +65,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { inHunk } = require('./chisle-command-filters');
 const { getClaudeDir, getCopilotDir, getOpencodeStateDir, readFlag, getDefaultMode } = require('./chisle-config');
 const { filterCommand } = require('./chisle-command-filters');
 
@@ -333,8 +334,23 @@ function minifyJson(text) {
   return out;
 }
 
+// Trailing spaces and repeats inside a patch hunk are the change itself
+// (`-foo ` / `+foo`), so hunks are kept as they are and only the text around
+// them is scrubbed.
 function scrub(text) {
-  let t = minifyJson(text.replace(ANSI_RE, ''));
+  const out = [];
+  let around = [];
+  let hunk = false;
+  const flush = () => { if (around.length) out.push(scrubLines(around.join('\n'))); around = []; };
+  for (const l of minifyJson(text.replace(ANSI_RE, '')).split('\n')) {
+    hunk = inHunk(l, hunk);
+    if (hunk) { flush(); out.push(l); } else around.push(l);
+  }
+  flush();
+  return out.join('\n');
+}
+
+function scrubLines(t) {
   t = t.replace(/[ \t]+$/gm, '');            // trailing whitespace
   t = t.replace(/\n{3,}/g, '\n\n');          // blank-line runs → one blank
   // Collapse runs of identical non-empty lines.
