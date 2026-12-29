@@ -191,6 +191,16 @@ test('REGRESSION: two hook copies on ONE tool call must not dedup each other', (
   }
 });
 
+test('scrub keeps every skipped and todo test in a long run', () => {
+  const skips = Array.from({ length: 30 }, (_, i) => `ok ${i + 1} - case ${i} # SKIP needs service ${i}`);
+  const todos = Array.from({ length: 30 }, (_, i) => `✔ case ${i} (0.1ms) # waiting on ${i}`);
+  assert.equal(scrub(skips.join('\n')), skips.join('\n'));
+  assert.equal(scrub(todos.join('\n')), todos.join('\n'));
+  const tap13 = skips.map(l => l.replace('SKIP', 'Skipped:'));
+  assert.equal(scrub(tap13.join('\n')), tap13.join('\n'));
+  assert.match(scrub(Array.from({ length: 30 }, (_, i) => `ok ${i + 1} - case ${i}`).join('\n')), /27 more passing/);
+});
+
 // ── limitsFor ────────────────────────────────────────────────────────────────
 
 test('one threshold set, no levels', () => {
