@@ -220,6 +220,19 @@ test('Bash, Agent, mcp__ tools are compressible', () => {
   assert.equal(toolAllowed('mcp__tokensave__tokensave_read'), true);
 });
 
+test('MCP tools that return or change files are not compressed unless named', () => {
+  const files = ['mcp__filesystem__read_file', 'mcp__filesystem__read_multiple_files', 'mcp__github__get_file_contents',
+    'mcp__plugin_x_fs__read_text_file', 'mcp__serena__replace_in_file', 'mcp__editor__str_replace',
+    'mcp__acp__Read', 'mcp__plugin_a__b__read', 'mcp__fs__read_file__v2', 'mcp__text-editor__view', 'mcp__x__read_lines', 'mcp__jupyter__read_cell', 'mcp__serena__insert_after_symbol'];
+  for (const t of files) assert.equal(toolAllowed(t), false, t);
+  // The server's own name does not count, nor do words that only contain one of these.
+  for (const t of ['mcp__filesystem__list_directory', 'mcp__x__get_profile', 'mcp__x__list_credits', 'mcp__github__workflow_dispatch',
+    'mcp__github__pull_request_review', 'mcp__browser__read_console_messages']) assert.equal(toolAllowed(t), true, t);
+  process.env.CHISLE_COMPRESS_TOOLS = files[0];
+  try { assert.equal(toolAllowed(files[0]), true); }
+  finally { delete process.env.CHISLE_COMPRESS_TOOLS; }
+});
+
 test('CHISLE_COMPRESS_TOOLS overrides the allowlist', () => {
   process.env.CHISLE_COMPRESS_TOOLS = 'Grep';
   assert.equal(toolAllowed('Bash'), false);

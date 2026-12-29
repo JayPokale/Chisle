@@ -158,7 +158,8 @@ Covers `~/.cursor/mcp.json`, `~/.codeium/windsurf/mcp_config.json`,
 - Only stdio servers are wrapped; `url`/HTTP servers are untouched.
 - Tools whose names suggest file content or edits (`read_file`,
   `get_file_contents`, `edit_file`, …) are never compressed.
-- Claude Code is never wrapped: its own hook already compresses `mcp__*` output.
+- Claude Code is never wrapped: its own hook already compresses `mcp__*` output,
+  and leaves tools that read or change files alone.
 - Codex: only the `command`/`args` lines of `[mcp_servers.<name>]` tables change;
   a table with values other than plain strings is skipped. Unwrap restores the
   values (a multi-line `args` array comes back on one line); the untouched

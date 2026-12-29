@@ -6,6 +6,7 @@ const path = require('node:path');
 const { getDefaultMode, getSections, filterSections } = require('../hooks/chisle-config');
 const { commandOf, duplicateMarker, limitsFor, transform } = require('../hooks/chisle-compress-output');
 const { requestedMode } = require('../hooks/chisle-mode');
+const { mcpToolCompressible } = require('../hooks/chisle-compress-output');
 
 const RULES_TYPE = 'chisle-rules';
 const MODE_TYPE = 'chisle-mode';
@@ -97,7 +98,7 @@ function piToolAllowed(name) {
   if (process.env.CHISLE_COMPRESS_TOOLS) {
     return process.env.CHISLE_COMPRESS_TOOLS.split(',').map(s => s.trim()).filter(Boolean).includes(name);
   }
-  return SAFE_TOOLS.has(name.toLowerCase()) || name.startsWith('mcp__');
+  return SAFE_TOOLS.has(name.toLowerCase()) || mcpToolCompressible(name);
 }
 
 function chisleExtension(pi) {
