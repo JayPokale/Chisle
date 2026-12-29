@@ -313,6 +313,8 @@ const MIN_WIN = 64;          // emit updated output only if it saves this much
 // would swallow CSV rows or log data the model was asked to read.
 const NOISE_RE = /^\s*(?:[✓✔√]\s|PASS\s|ok \d+\b|\[PASS\])|\sPASSED\b|^\s*(?:Downloading|Downloaded|Fetching|Resolving|Receiving objects|Compiling|Installing|Extracting|Unpacking|Progress)\b/;
 const NOISE_MIN = 6;         // consecutive status lines before collapsing
+// TAP `ok 3 - name # SKIP why`, and node's spec todo `✔ name (1ms) # why`.
+const NOT_RUN_RE = / # (?:SKIP|TODO)|ms\) # /i;
 
 // Pretty-printed JSON → minified, by dropping whitespace outside strings.
 // Text-level on purpose: JSON.parse + stringify would round big integer IDs.
@@ -351,8 +353,9 @@ function scrub(text) {
     }
     i = j;
   }
-  // Collapse runs of passing-test / progress lines; error-like lines break a run.
-  const noisy = (l) => NOISE_RE.test(l) && !SALVAGE_RE.test(l);
+  // Collapse runs of passing-test / progress lines; error-like lines break a run,
+  // and so do skipped and todo tests, which say what did not run and why.
+  const noisy = (l) => NOISE_RE.test(l) && !SALVAGE_RE.test(l) && !NOT_RUN_RE.test(l);
   const kept = [];
   for (let i = 0; i < out.length; ) {
     let j = i;
