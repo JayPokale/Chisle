@@ -226,6 +226,18 @@ new mode 100755`;
     'a.js | 3\nb.md | 10\n2 files +12 -1');
 });
 
+test('git show REV:PATH prints a file and is left alone', () => {
+  const py = 'import os\n\n\ndef a():\n    pass\n\n\ndef b():\n    pass\n';
+  const patch = 'diff --git a/x.js b/x.js\nindex 1111111..2222222 100644\n--- a/x.js\n+++ b/x.js\n@@ -1 +1 @@\n-a\n+b\n';
+  for (const cmd of ['git show HEAD:m.py', 'git -C app show main:m.py', 'git show "HEAD:my file.py"', 'git show :m.py', 'git show HEAD~2:fix.patch']) {
+    assert.equal(filterCommand(cmd, py), null, cmd);
+    assert.equal(filterCommand(cmd, patch), null, cmd);
+  }
+  for (const cmd of ['git show', 'git show HEAD~1', 'git show --stat 3f2a9c1', 'git show HEAD -- ":!dist"']) {
+    assert.ok(kindsFor(cmd).has('git-diff'), cmd);
+  }
+});
+
 test('git branch -a: remotes folded per remote; ls -l compacted', () => {
   const br = '* main\n  dev\n  remotes/origin/HEAD -> origin/main\n  remotes/origin/main\n  remotes/origin/feat/x';
   assert.equal(filterCommand('git branch -a', br), '* main\n  dev\norigin/: HEAD -> main, main, feat/x');
