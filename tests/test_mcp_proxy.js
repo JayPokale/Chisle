@@ -106,6 +106,30 @@ test('unit: responses to unknown ids and cancelled calls stay untouched', () => 
   assert.equal(rewriteLine('not json "result"', pending), 'not json "result"');
 });
 
+test('unit: only the compressed text changes; the rest of the line stays byte-identical', () => {
+  const { rewriteLine } = require(PROXY);
+  const rows = Array.from({ length: 900 }, (_, i) => `row ${i} "q" \\ é ${i * 7919}`).join('\n');
+  const lit = JSON.stringify(rows);
+  // Same key, same text, but not a content block; a big id; odd spacing; an escaped slash.
+  const before = '{ "jsonrpc":"2.0", "id":7, "result":{"content":[{"type":"text","text":"a\\/b"},{"type":"image","data":"text"},{"text":';
+  const after = `,"type":"text"}],"structuredContent":{"id":1234567890123456789,"price":1.10,"content":[{"text":${lit}}]},"_meta":{"n":1e2}}}`;
+  const saved = process.env.CHISLE_STATE_DIR;
+  process.env.CHISLE_STATE_DIR = tmp('chisle-lossless-');
+  try {
+    const out = rewriteLine(before + lit + after, new Map([['7', 'list_rows']]));
+    assert.ok(out.startsWith(before) && out.endsWith(after), out.slice(0, 200));
+    const text = JSON.parse(out).result.content[2].text;
+    assert.match(text, /\[chisle: elided/);
+    assert.ok(text.startsWith('row 0 "q" \\ é 0\n'));
+
+    const batch = rewriteLine(`[{"id":1,"result":{}},${before}${lit}${after}]`, new Map([['7', 'list_rows']]));
+    assert.equal(batch, `[{"id":1,"result":{}},${out}]`);
+  } finally {
+    if (saved !== undefined) process.env.CHISLE_STATE_DIR = saved;
+    else delete process.env.CHISLE_STATE_DIR;
+  }
+});
+
 // ── npx chisle mcp ──────────────────────────────────────────────────────────
 
 function cli(args, env) {
