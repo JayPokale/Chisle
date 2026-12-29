@@ -4,7 +4,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { getDefaultMode, getSections, filterSections } = require('../hooks/chisle-config');
-const { commandOf, duplicateMarker, limitsFor, transform } = require('../hooks/chisle-compress-output');
+const { commandOf, limitsFor, repeatMarker, transform } = require('../hooks/chisle-compress-output');
 const { requestedMode } = require('../hooks/chisle-mode');
 
 const RULES_TYPE = 'chisle-rules';
@@ -216,15 +216,16 @@ function chisleExtension(pi) {
         if (!block || block.type !== 'text' || typeof block.text !== 'string') return block;
         const text = block.text;
         const key = `${event.toolName}:${index}`;
-        let updated = null;
+        let updated = transform(text, limitsFor(), event.toolName, undefined, commandOf(event.input));
 
         if (process.env.CHISLE_COMPRESS_DEDUP !== '0' && text.length >= DEDUP_MIN) {
           const hash = crypto.createHash('sha256').update(text).digest('hex');
           const previous = dedupBaseline.get(key);
-          lastByToolBlock.set(key, hash);
-          if (previous === hash) updated = duplicateMarker(event.toolName, text, 'earlier');
+          const marker = previous && previous.hash === hash
+            ? repeatMarker(event.toolName, text, 'earlier', undefined, previous.short) : null;
+          lastByToolBlock.set(key, { hash, short: marker ? previous.short : updated != null });
+          if (marker) updated = marker;
         }
-        if (updated == null) updated = transform(text, limitsFor(), event.toolName, undefined, commandOf(event.input));
         if (updated == null || updated.length >= text.length) return block;
         changed = true;
         savedChars += text.length - updated.length;

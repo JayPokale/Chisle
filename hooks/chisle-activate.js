@@ -69,6 +69,12 @@ function run(source) {
   const flagPath = path.join(claudeDir, '.chisle-active');
   const settingsPath = path.join(claudeDir, 'settings.json');
 
+  // Earlier outputs have left the context, so a repeat marker (see dedupCheck in
+  // chisle-compress-output.js) would point at nothing: forget them.
+  if (source === 'compact' || source === 'clear') {
+    try { fs.unlinkSync(path.join(claudeDir, '.chisle-compress-last.json')); } catch (e) {}
+  }
+
   const mode = getDefaultMode();
 
   if (mode === 'off') {

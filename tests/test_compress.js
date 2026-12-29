@@ -165,6 +165,65 @@ test('identical consecutive tool output becomes a marker (isolated config dir)',
   }
 });
 
+test('a repeat marker never points at output the model cannot read', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'chisle-repeat-'));
+  const saved = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = dir;
+  const run = (text, extra) => processPayload({ tool_name: 'Bash', session_id: 's', tool_response: text, ...extra }, 'on');
+  const isMarker = (out) => /byte-identical/.test(out || '');
+  try {
+    // Over the size limit the first copy was cut, so the marker names the full text.
+    const big = bigOutput(400);
+    run(big);
+    const marker = run(big);
+    assert.ok(isMarker(marker));
+    assert.equal(fs.readFileSync(marker.match(/Full output: (.+?) \(grep it/)[1], 'utf8'), big);
+    process.env.CHISLE_COMPRESS_SPILL = '0';
+    assert.ok(!isMarker(run(big)) && /elided/.test(run(big)), 'no full copy: cut it again');
+    delete process.env.CHISLE_COMPRESS_SPILL;
+
+    // So does the marker for a shorter output that lost lines to scrub or a filter.
+    const passes = Array.from({ length: 150 }, (_, i) => `✓ suite ${i} handles case ${i} and its long description`).join('\n');
+    const mixed = `${passes}\n${Array.from({ length: 40 }, (_, i) => `row ${i} of the report`).join('\n')}`;
+    assert.match(run(mixed), /147 more passing/);
+    const tap = `${Array.from({ length: 90 }, (_, i) => `ok ${i + 1} - case number ${i} of the suite`).join('\n')}\n# pass 90\n# fail 0`;
+    const node = { tool_input: { command: 'node --test --test-reporter=tap' } };
+    assert.equal(run(tap, node), '# pass 90\n# fail 0');
+    for (const [text, second] of [[tap, run(tap, node)], [mixed, (run(mixed), run(mixed))]]) {
+      assert.equal(fs.readFileSync(second.match(/Full output: (.+?) \(grep it/)[1], 'utf8'), text);
+    }
+
+    // What counts is how the first copy was shown, not what this command would do.
+    const diff = `diff --git a/x b/x\nindex 1111111..2222222 100644\n--- a/x\n+++ b/x\n@@ -1,60 +1,60 @@\n${Array.from({ length: 60 }, (_, i) => ` line ${i} of the file that was not changed`).join('\n')}`;
+    assert.ok(!isMarker(run(diff, { tool_input: { command: 'git diff' } })));
+    for (let i = 0; i < 2; i++) assert.match(run(diff, { tool_input: { command: 'git diff | cat' } }), /byte-identical.*Full output: /);
+
+    // A subagent never saw the main conversation's copy, nor another subagent's.
+    const small = 'row '.repeat(1000);
+    run(small);
+    assert.ok(!isMarker(run(small, { agent_id: 'a1' })));
+    assert.ok(isMarker(run(small, { agent_id: 'a1' })));
+    assert.ok(!isMarker(run(small, { agent_id: 'a2' })));
+
+    // Compaction and /clear drop the earlier copy; a resume keeps it.
+    for (const [source, repeats] of [['resume', true], ['compact', false], ['clear', false]]) {
+      run(small); run(small);
+      require('child_process').execFileSync(process.execPath, [path.join(__dirname, '..', 'hooks', 'chisle-activate.js')], {
+        input: JSON.stringify({ source }), encoding: 'utf8',
+        env: { ...process.env, CHISLE_DEFAULT_MODE: 'on', CHISLE_UPDATE_CHECK: '0' },
+      });
+      assert.equal(isMarker(run(small)), repeats, source);
+    }
+  } finally {
+    delete process.env.CHISLE_COMPRESS_SPILL;
+    if (saved !== undefined) process.env.CLAUDE_CONFIG_DIR = saved;
+    else delete process.env.CLAUDE_CONFIG_DIR;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('REGRESSION: two hook copies on ONE tool call must not dedup each other', () => {
   const dir = require('fs').mkdtempSync(require('path').join(require('os').tmpdir(), 'chisle-dupreg-'));
   const saved = process.env.CLAUDE_CONFIG_DIR;
