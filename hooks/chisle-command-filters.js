@@ -173,7 +173,9 @@ function goVerbose(lines) {
   return out;
 }
 
-// node --test TAP: `ok N - name` plus its indented YAML block.
+// node --test TAP: `ok N - name` plus its indented YAML block. The block goes
+// only if every line up to its own `...` is indented with it: one cut short (a
+// crash, `| head`) would otherwise take the next test's failure with it.
 function dropTapPasses(lines) {
   const out = [];
   for (let i = 0; i < lines.length; i++) {
@@ -181,10 +183,12 @@ function dropTapPasses(lines) {
       // A skip says which test did not run and why: keep the line, like
       // goVerbose keeps --- SKIP and the spec reporter shows ﹣ lines.
       if (/ # (?:SKIP|TODO)\b/i.test(lines[i])) out.push(lines[i]);
-      if (lines[i + 1] && /^\s*---$/.test(lines[i + 1])) {
+      const open = (lines[i + 1] || '').match(/^(\s+)---$/);
+      if (open) {
+        const end = `${open[1]}...`;
         let j = i + 2;
-        while (j < lines.length && !/^\s*\.\.\.$/.test(lines[j])) j++;
-        i = j;
+        while (j < lines.length && lines[j] !== end && lines[j].startsWith(open[1])) j++;
+        if (lines[j] === end) i = j;
       }
       continue;
     }
