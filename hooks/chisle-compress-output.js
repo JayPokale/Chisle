@@ -806,6 +806,7 @@ function main() {
 if (require.main === module) main();
 
 module.exports = {
+  mcpToolCompressible,
   extractText, rebuildResponse, scrub, compress, transform, limitsFor, toolAllowed, processPayload, commandOf,
   duplicateMarker, THRESHOLDS, SAFE_TOOLS, NEVER_COMPRESS,
   // Copilot-specific additions (see PR description for rationale):
@@ -814,5 +815,4 @@ module.exports = {
   // experimental.chat.messages.transform):
   opencodeToolAllowed, compressForOpencode, SAFE_TOOLS_OPENCODE, UNSAFE_TOOLS_OPENCODE,
   boundForOpencode, recordSavings,
-  mcpToolCompressible,
 };
