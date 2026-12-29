@@ -136,6 +136,17 @@ test('transform still elides oversized outputs after scrubbing', () => {
   assert.ok(out.includes('[chisle: elided'));
 });
 
+test('scrub leaves patch hunks as they are and still scrubs around them', () => {
+  const hunk = '@@ -1,7 +1,7 @@\n-a\r\n+a\n-foo \n+foo\n \n+}\n+}\n+}\n+}\n\\ No newline at end of file';
+  const noise = 'same line\n'.repeat(6);
+  const out = scrub(`${noise}--- a/x\n+++ b/x\n${hunk}\n${noise}end   `);
+  assert.ok(out.includes(hunk), out);
+  assert.equal(out.match(/line repeated 6×/g).length, 2);
+  assert.ok(out.endsWith('\nend'));
+  const long = `@@ -1,200000 +1,200000 @@\n${'+x \n'.repeat(200000)}`;
+  assert.equal(scrub(long), long);
+});
+
 // ── dedup ────────────────────────────────────────────────────────────────────
 
 test('identical consecutive tool output becomes a marker (isolated config dir)', () => {

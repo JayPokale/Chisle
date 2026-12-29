@@ -246,6 +246,16 @@ lrwxrwxrwx  1 ada ada     5 Nov 19 03:44 link -> run.sh
   assert.equal(kindsFor('ls -a'), null);
 });
 
+test('git diff: line-ending changes and summary-like context lines survive', () => {
+  const head = 'diff --git a/x b/x\nindex 1111111..2222222 100644\n--- a/x\n+++ b/x\n';
+  assert.equal(filterCommand('git diff', `${head}@@ -1 +1 @@\n-foo\r\n+foo\n`), 'x\n@@ -1 +1 @@\n-foo\r\n+foo');
+  const hunk = '@@ -1,2 +1,2 @@\n 3 files changed, 2 insertions(+)\n-a\n+b';
+  assert.equal(filterCommand('git diff', head + hunk), `x\n${hunk}`);
+  // The next commit's own summary, after a hunk, is still shortened.
+  assert.ok(filterCommand('git log -p --stat', `${head}${hunk}\ncommit ${'a'.repeat(40)}\nAuthor: A <a@b>\nDate:   Thu Nov 19 10:00:00 2026 +0530\n\n    s\n---\n x | 2 +-\n 1 file changed, 1 insertion(+), 1 deletion(-)\n`)
+    .includes('x | 2\n1 file +1 -1'));
+});
+
 test('wc and grep -rn: padding and repeated paths dropped', () => {
   assert.equal(filterCommand('wc -l src/*.js', '   10 src/a.js\n  200 src/b.js\n  210 total'), 'src/\n10 a.js\n200 b.js\n210 total');
   assert.equal(filterCommand('wc -l a.js lib/b.js', '   10 a.js\n  200 lib/b.js\n  210 total'), '10 a.js\n200 lib/b.js\n210 total');
