@@ -74,6 +74,15 @@ test('safeWriteFlag refuses to overwrite a symlink', { skip: symlinkSkip }, () =
   fs.rmSync(dir, { recursive: true });
 });
 
+test('safeWriteFlag leaves no temp file when the rename fails', () => {
+  const dir = tmpDir();
+  const flagPath = path.join(dir, '.chisle-active');
+  fs.mkdirSync(flagPath); // a file cannot be renamed over a directory
+  safeWriteFlag(flagPath, 'on'); // must not throw
+  assert.deepEqual(fs.readdirSync(dir), ['.chisle-active']);
+  fs.rmSync(dir, { recursive: true });
+});
+
 // ── getDefaultMode ───────────────────────────────────────────────────────────
 
 test('getDefaultMode returns on by default', () => {

@@ -538,8 +538,13 @@ function dedupCheck(toolName, text, sessionId, toolUseId, stateDir, perSession) 
     } else {
       fs.mkdirSync(dir, { recursive: true });
       const tmp = p + '.' + process.pid + '.tmp';
-      fs.writeFileSync(tmp, JSON.stringify(state), { mode: 0o600 });
-      fs.renameSync(tmp, p);
+      try {
+        fs.writeFileSync(tmp, JSON.stringify(state), { mode: 0o600 });
+        fs.renameSync(tmp, p);
+      } catch (e) {
+        fs.rmSync(tmp, { force: true });  // Windows: the rename fails while another program has p open
+        throw e;
+      }
     }
     return dup ? duplicateMarker(toolName, text) : null;
   } catch (e) { return null; }

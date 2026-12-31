@@ -320,7 +320,11 @@ function safeWriteFlag(flagPath, content) {
     } finally {
       if (fd !== undefined) fs.closeSync(fd);
     }
-    fs.renameSync(tempPath, realFlagPath);
+    try {
+      fs.renameSync(tempPath, realFlagPath);
+    } catch (e) {
+      fs.rmSync(tempPath, { force: true });  // Windows: the rename fails while another program has the flag open
+    }
   } catch (e) {}
 }
 

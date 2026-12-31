@@ -191,6 +191,23 @@ test('REGRESSION: two hook copies on ONE tool call must not dedup each other', (
   }
 });
 
+test('dedup leaves no temp file when the state rename fails', () => {
+  const fs = require('fs');
+  const dir = fs.mkdtempSync(require('path').join(require('os').tmpdir(), 'chisle-duptmp-'));
+  const saved = process.env.CLAUDE_CONFIG_DIR;
+  process.env.CLAUDE_CONFIG_DIR = dir;
+  try {
+    // A file cannot be renamed over a directory.
+    fs.mkdirSync(require('path').join(dir, '.chisle-compress-last.json'));
+    processPayload({ tool_name: 'Bash', session_id: 'sess-1', tool_response: 'different '.repeat(300) }, 'on');
+    assert.deepEqual(fs.readdirSync(dir).filter(f => f.endsWith('.tmp')), []);
+  } finally {
+    if (saved !== undefined) process.env.CLAUDE_CONFIG_DIR = saved;
+    else delete process.env.CLAUDE_CONFIG_DIR;
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 // ── limitsFor ────────────────────────────────────────────────────────────────
 
 test('one threshold set, no levels', () => {
